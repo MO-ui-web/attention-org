@@ -1,0 +1,3 @@
+# Runtime dependencies used by AttentionOrg v1 (Python 3.12, Windows).
+temporalio==1.38.0
+openai==3.74.1

@@ -1,0 +1,77 @@
+# NOTICE / Third-Party Notices
+
+**AttentionOrg** — Organizational Attention Regulation for Durable Agent Workflows  
+Copyright 2026 AttentionOrg contributors.
+
+This project is licensed under the Apache License, Version 2.0 (see `LICENSE`). This NOTICE lists third-party software, data, and reference works used by or referenced from AttentionOrg. Third-party materials remain under their own licenses; nothing in this NOTICE modifies the Apache License 2.0 or the terms of any third party.
+
+License information was checked against the upstream repositories and project pages on **2026-12-20**. Always confirm the current license and terms with the upstream project before redistribution.
+
+---
+
+## 1. Runtime dependencies
+
+| Component | Version | License | Project | How it is used |
+|---|---|---|---|---|
+| Temporal Python SDK (`temporalio`) | 1.38.0 | MIT | https://github.com/temporalio/sdk-python | Workflow/Activity runtime, client, worker, Replayer |
+| Temporal CLI / local dev server | CLI 1.11.0, Server 1.33.0 | MIT | https://github.com/temporalio/cli · https://github.com/temporalio/temporal | Local Temporal service used by scripts, tests, and recovery demonstrations. Downloaded at runtime by `scripts/bootstrap_temporal_cli.py`; the binary is not bundled in this repository. |
+| OpenAI Python SDK (`openai`) | 3.74.1 | Apache-2.0 | https://github.com/openai/openai-python | OpenAI-compatible client used by the DeepSeek provider |
+| Python | 3.12.x | PSF-2.0 | https://www.python.org/ | Runtime environment (not bundled) |
+| DeepSeek API / `deepseek-flash` | — | DeepSeek Terms of Service | https://www.deepseek.com/ | External model service. No model weights, API keys, or service credentials are distributed with this project. |
+
+`requirements.txt` lists the direct runtime dependencies; `requirements.lock.txt` pins the full resolved environment. Transitive dependencies are distributed under their own licenses (for example, `pydantic`, `anyio`, `httpx`, `protobuf`, `nexus-rpc`, and related packages). Review the installed package metadata or upstream repositories for their license texts.
+
+The OpenAI SDK is used only as an OpenAI-compatible client. DeepSeek API usage is governed by DeepSeek's own terms and pricing. No API key is included in this repository; keys are read from the environment at runtime.
+
+---
+
+## 2. Scenario and data references
+
+### 2.1 Temporal Order Fulfill Demo
+
+- **Source:** [`temporal-sa/temporal-order-fulfill-demo`](https://github.com/temporal-sa/temporal-order-fulfill-demo) (a fork of [`steveandroulakis/temporal-order-fulfill`](https://github.com/steveandroulakis/temporal-order-fulfill)).
+- **What we used:** The scenario and mechanics of the **8-order release campaign** are inspired by the official demo's order-fulfillment workflow, including scenarios for human approval via `approveOrder` Signal, approval expiry/timeout, invalid orders, card-expiry payment failure, and high-value manual review.
+- **Reference files:** `demo/workflows3.ts`, `data/test_orders_short_valid.json`, and `data/stock_database.json` in the upstream repository.
+- **What was adapted:** The product items, card-expiry pattern, unit prices, and stock levels for ORD-1001 and ORD-1002 are adapted from the public sample data in the upstream demo. The order records, policy documents, gold decisions, expected outcomes, and scripted human decisions for the 8-order campaign are original synthetic adaptations created for AttentionOrg.
+- **Upstream license:** As of 2026-12-20, the upstream repository page and GitHub license metadata do **not** declare a license (`license: null`), and neither does its parent repository.
+- **What is not included:** No upstream TypeScript source code is copied into this project. AttentionOrg implements its workflow, controller, prompts, evaluation, and scripts independently in Python.
+- **Before redistributing the campaign data:** If you redistribute `data/order_campaign_8.json` or derived datasets, review the upstream repository's terms with your own counsel, or replace the adapted example values with your own synthetic data. This NOTICE does not grant any rights to upstream material.
+
+### 2.2 HotpotQA (legacy QA fixture)
+
+- **Source:** Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William W. Cohen, Ruslan Salakhutdinov, Christopher D. Manning, *HotpotQA: A Dataset for Diverse, Explainable Multi-hop Question Answering*, EMNLP 2018. [ACL Anthology D18-1259](https://aclanthology.org/D18-1259/) · [arXiv:1809.09600](https://arxiv.org/abs/1809.09600).
+- **License:** CC BY-SA 4.0 (Creative Commons Attribution-ShareAlike 4.0 International), as documented in the dataset's project materials.
+- **Files:** `data/hotpotqa_pilot_8.json` is a legacy 8-question development fixture retained for engine-level regression tests and historical reference. It is not the current order-campaign evaluation.
+- **Conditions:** If you redistribute `data/hotpotqa_pilot_8.json` or derivatives, retain attribution to HotpotQA and comply with CC BY-SA 4.0, including the share-alike requirement for adapted material. The source parquet snapshot (`data/hotpotqa_distractor_validation.parquet`) is excluded by `.gitignore` and is not part of the distributed source.
+
+### 2.3 Other research and design references (no code copied)
+
+The following works informed the design of AttentionOrg. No source code, datasets, or model weights from these projects are included. They are listed for attribution and intellectual context; their inclusion does not imply endorsement of AttentionOrg.
+
+- **Cognitive Homeostatic Agents** — Amol Kelkar, AAMAS 2021 Blue Sky Ideas Track. [arXiv:2103.03359](https://arxiv.org/abs/2103.03359) · DOI [10.5555/3461017.3461021](https://doi.org/10.5555/3461017.3461021). Design inspiration for setpoint/actuator feedback loops.
+- **AGAO** — Mingzhou Fan, Siyuan Xu, Mingxuan Yuan, *Focus Is All You Need: Adaptive Goal-aware Attention Orchestration for Multi-Agent Graph Systems*. [arXiv:2607.23678](https://arxiv.org/abs/2607.23678). Design inspiration for attention allocation as a runtime orchestration variable.
+- **DACS** — Nickson Patel, *Dynamic Attentional Context Scoping: Agent-Triggered Focus Sessions for Isolated Per-Agent Steering in Multi-Agent LLM Orchestration*. [arXiv:2604.07911](https://arxiv.org/abs/2604.07911). Design inspiration for role isolation and focused context.
+- **CoThinker** — HaoYang Shang, Xuan Liu, Zi Liang, Jie Zhang, Haibo Hu, Song Guo, *United Minds or Isolated Agents? Exploring Coordination of LLMs under Cognitive Load Theory*. [arXiv:2506.06843](https://arxiv.org/abs/2506.06843). Design motivation for explicit budgets and communication restraint.
+- **MultiAgentBench** — Kunlun Zhu et al., ACL 2025. [arXiv:2503.01935](https://arxiv.org/abs/2503.01935). Process-level collaboration metrics.
+- **Lost in the Middle** — Nelson F. Liu et al., TACL 2024. [arXiv:2307.03172](https://arxiv.org/abs/2307.03172). Motivation for not accumulating unbounded context.
+- **LLMs Get Lost in Multi-Turn Conversation** — Philippe Laban et al., ICLR 2026. [arXiv:2505.06120](https://arxiv.org/abs/2505.06120). Motivation for focused, task-scoped prompts.
+- **Temporal documentation** — [Human-in-the-loop cookbook](https://docs.temporal.io/ai/cookbook/human-in-the-loop-python), [Event History](https://docs.temporal.io/encyclopedia/event-history/event-history-python), [Python message passing](https://docs.temporal.io/develop/python/message-passing), [Testing and Replay](https://docs.temporal.io/develop/python/best-practices/testing-suite#how-to-replay-a-workflow-execution).
+- **AgentScope** `ContextConfig` — [source](https://github.com/agentscope-ai/agentscope/blob/22b41813c16f8ac0ea5803e01875d30f7d019ea7/src/agentscope/agent/_config.py) and [compress-context docs](https://docs.agentscope.io/en/versions/2.0.8/building-blocks/context/compress-context); **StaffDeck** — [commit 9cc1840](https://github.com/OpenBMB/StaffDeck/commit/9cc184092a963631d29ebfe946f15ecc38da4766). Referenced only as public examples of ratio-based context compression thresholds; no code was copied.
+
+---
+
+## 3. Trademarks and attribution
+
+Temporal, Temporal Cloud, DeepSeek, OpenAI, Python, and other names or logos mentioned in this repository are trademarks or registered trademarks of their respective owners. AttentionOrg is an independent project and is not affiliated with, sponsored by, or endorsed by any of these companies.
+
+The scenario inspiration from Temporal's public `temporal-order-fulfill-demo` and the design references listed above are acknowledged with gratitude. Any errors or omissions in this NOTICE are unintentional; please open an issue or contact the maintainers so the attribution can be corrected in the next release.
+
+---
+
+## 4. Notes on generated outputs
+
+`runs/` contains local evaluation artifacts, including prompts, model outputs, source-document excerpts, and local absolute paths. It is excluded from version control by default. Model outputs are generated by the configured provider and are not part of the licensed source distribution; do not redistribute raw runs without reviewing `SECURITY.md` and the applicable model-provider terms.
+
+---
+
+*This NOTICE is provided for attribution and informational purposes. It is not legal advice; consult qualified counsel for your distribution and commercial use case.*

@@ -1,0 +1,31 @@
+{
+  "name": "hotpotqa_single_agent_v1",
+  "description": "Strong single-agent baseline: one fresh agent receives all ten paragraphs for one question and answers in one call.",
+  "final_step_id": "answer",
+  "agents": [
+    {
+      "id": "generalist",
+      "display_name": "Generalist QA Agent",
+      "role_prompt": "You are a careful generalist question-answering agent. Read the whole supplied Wikipedia context, perform the required multi-hop reasoning, and answer only from the paragraphs. Cite paragraph labels for the claims you use.",
+      "attention_budget_tokens": 100000,
+      "max_focus_seconds": 300.0,
+      "cooldown_seconds": 0.0
+    }
+  ],
+  "steps": [
+    {
+      "id": "answer",
+      "role": "generalist",
+      "depends_on": [],
+      "instruction": "Answer the question using the supplied paragraphs. Return the shortest exact answer together with the supporting evidence. Do not use outside knowledge.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": true,
+      "include_paragraph_titles": false,
+      "upstream_fields": [],
+      "requires_answer": true,
+      "compression_enabled": false,
+      "timeout_seconds": 240.0,
+      "max_attempts": 2
+    }
+  ]
+}

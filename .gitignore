@@ -1,0 +1,12 @@
+.venv/
+.temporal-cli/
+.env
+*.pyc
+__pycache__/
+.pytest_cache/
+data/*.parquet
+# Raw run artifacts contain prompts, model outputs, and local absolute paths.
+# Publish only a redacted/selected evidence bundle, never runs/ as-is.
+runs/
+benchmark_refs/
+*.log

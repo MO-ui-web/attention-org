@@ -1,0 +1,438 @@
+"""Agent providers: deterministic mock plus the DeepSeek API."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from functools import lru_cache
+from typing import Protocol
+
+from .models import (
+    AgentCallInput,
+    CompressionCallInput,
+    LLMCallResult,
+    Usage,
+)
+from .token_estimation import estimate_tokens
+
+
+class AgentProvider(Protocol):
+    name: str
+
+    def run_step(self, request: AgentCallInput) -> LLMCallResult: ...
+
+    def compress_context(self, request: CompressionCallInput) -> LLMCallResult: ...
+
+
+def _env_step_set(name: str) -> set[str]:
+    return {
+        item.strip()
+        for item in os.environ.get(name, "").split(",")
+        if item.strip()
+    }
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+_MOCK_ATTEMPT_COUNTS: dict[str, int] = {}
+_MOCK_UNGROUNDED_COUNTS: dict[str, int] = {}
+_MOCK_TRUNCATED_COUNTS: dict[str, int] = {}
+_MOCK_ATTEMPT_LOCK = threading.Lock()
+
+_ORDER_STEP_IDS = {
+    "intake",
+    "payment_check",
+    "inventory_check",
+    "risk_check",
+    "supervisor",
+    "release",
+}
+
+_EVIDENCE_LINE_RE = re.compile(
+    r"^\s*-\s*claim:\s*(?P<claim>.*?)\s*\|\s*quote:\s*(?P<quote>.*?)\s*\|\s*source:\s*(?P<source>.*?)\s*$",
+    re.MULTILINE,
+)
+_PARAGRAPH_RE = re.compile(
+    r"\[P(?P<num>\d+)\] title: [^\n]*\n"
+    r"text: (?P<text>.*?)"
+    r"(?=\n\n\[P\d+\]|\n\n(?:COMPRESSED|DIRECT|OUTPUT|SOURCE)|\Z)",
+    re.DOTALL,
+)
+
+
+def _mock_evidence_from_prompt(prompt: str) -> list[dict[str, str]]:
+    """Produce evidence that obeys the same grounding standard as a real model.
+
+    Prefer up to two visible raw paragraphs; otherwise reuse up to two evidence
+    lines from the rendered upstream handoff (or compressed handoff). This keeps
+    mock runs meaningful for evidence and answer-provenance gates.
+    """
+
+    raw_items: list[dict[str, str]] = []
+    for match in _PARAGRAPH_RE.finditer(prompt):
+        number = int(match.group("num"))
+        text = " ".join(match.group("text").split())
+        if not text:
+            continue
+        sentence_end = text.find(". ")
+        quote = text[: sentence_end + 1] if sentence_end >= 0 else text
+        if len(quote) > 300:
+            quote = quote[:300].rstrip()
+        if quote:
+            raw_items.append(
+                {
+                    "claim": f"mock claim from P{number}",
+                    "quote": quote,
+                    "source": f"P{number}",
+                }
+            )
+        if len(raw_items) >= 2:
+            break
+    if raw_items:
+        return raw_items
+    evidence_items: list[dict[str, str]] = []
+    for evidence_match in _EVIDENCE_LINE_RE.finditer(prompt):
+        evidence_items.append(
+            {
+                "claim": f"mock upstream claim: {evidence_match.group('claim')[:120]}",
+                "quote": evidence_match.group("quote").strip(),
+                "source": evidence_match.group("source").strip(),
+            }
+        )
+        if len(evidence_items) >= 2:
+            break
+    return evidence_items
+
+
+def _mock_answer_for_step(step_id: str, prompt: str, work_id: str) -> str | None:
+    """Deterministic mock decisions for the order-release scenario.
+
+    These read only the rendered prompt (records/policies and upstream
+    handoffs), never hidden labels. Other plans keep the generic mock answer.
+    """
+
+    if step_id == "payment_check":
+        match = re.search(r"Payment card expiration:\s*(\d{2})/(\d{2})", prompt)
+        if match:
+            month, year = int(match.group(1)), int(match.group(2))
+            return "pass" if (year, month) >= (25, 12) else "fail"
+    if step_id == "inventory_check":
+        ordered = [
+            (name.strip(), int(quantity))
+            for name, quantity in re.findall(
+                r"-\s*([^:\n]+): quantity (\d+), unit price", prompt
+            )
+        ]
+        stock = {
+            name.strip(): int(quantity)
+            for name, quantity in re.findall(
+                r"-\s*([^:\n]+): (\d+) units available", prompt
+            )
+        }
+        if ordered and all(name in stock for name, _ in ordered):
+            return (
+                "sufficient"
+                if all(quantity <= stock[name] for name, quantity in ordered)
+                else "insufficient"
+            )
+    if step_id == "risk_check":
+        match = re.search(r"Order total:\s*\$([\d,]+\.\d{2})", prompt)
+        if match:
+            total = float(match.group(1).replace(",", ""))
+            return "high_value" if total > 10000.0 else "standard"
+    if step_id == "supervisor":
+        payment = re.search(r"answer:\s*(pass|fail)\b", prompt)
+        inventory = re.search(r"answer:\s*(sufficient|insufficient)\b", prompt)
+        if payment and inventory:
+            return (
+                "approve"
+                if payment.group(1) == "pass" and inventory.group(1) == "sufficient"
+                else "reject"
+            )
+    if step_id == "release":
+        match = re.search(r"answer:\s*(approve|reject)\b", prompt)
+        if match:
+            return match.group(1)
+    if step_id == "intake":
+        return None
+    return f"mock-answer:{work_id}"
+
+
+def _mock_ungrounded_evidence() -> list[dict[str, str]]:
+    return [
+        {
+            "claim": "mock fabricated claim",
+            "quote": "this quote is deliberately absent from every source",
+            "source": "P999",
+        }
+    ]
+
+
+def _mock_open_questions(step_id: str) -> list[str]:
+    raw = os.environ.get("MOCK_OPEN_QUESTIONS", "").strip()
+    if not raw:
+        return []
+    allowed = {item.strip() for item in raw.split(",") if item.strip()}
+    if "*" in allowed or step_id in allowed:
+        return [
+            f"mock open question for {step_id}: which source settles this?",
+            f"mock open question for {step_id}: is the evidence complete?",
+        ]
+    return []
+
+
+class MockProvider:
+    """Deterministic, no-network provider used for workflow tests and demos.
+
+    Test-only failure modes can be enabled with environment variables:
+    ``MOCK_FAIL_STEP`` (step ids that always fail inference),
+    ``MOCK_FAIL_STEP_ONCE`` (step ids that fail their first inference attempt
+    per run/work/step and then succeed), and ``MOCK_FAIL_COMPRESS`` (all
+    compression calls fail). They exist to exercise recovery paths without a
+    real model API.
+    """
+
+    name = "mock"
+
+    @staticmethod
+    def _latency() -> float:
+        return float(os.environ.get("MOCK_LATENCY_SECONDS", "0.05"))
+
+    def _usage(self, request: AgentCallInput | CompressionCallInput, text: str) -> Usage:
+        prompt_tokens = estimate_tokens(request.system_prompt) + estimate_tokens(
+            request.user_prompt
+        ) + 16
+        multiplier = _env_float("MOCK_PROMPT_TOKEN_MULTIPLIER", 1.0)
+        prompt_tokens = max(1, int(round(prompt_tokens * multiplier)))
+        completion_tokens = estimate_tokens(text)
+        return Usage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+            prompt_cache_hit_tokens=0,
+            prompt_cache_miss_tokens=prompt_tokens,
+            model=request.model,
+            finish_reason="stop",
+            latency_ms=int(self._latency() * 1000),
+        )
+
+    def _wait(self) -> None:
+        latency = self._latency()
+        if latency > 0:
+            time.sleep(latency)
+
+    def run_step(self, request: AgentCallInput) -> LLMCallResult:
+        self._wait()
+        if request.step_id in _env_step_set("MOCK_FAIL_STEP"):
+            raise RuntimeError(f"mock step failure for {request.step_id}")
+        if request.step_id in _env_step_set("MOCK_FAIL_STEP_ONCE"):
+            key = f"{request.run_id}|{request.work_id}|{request.step_id}"
+            with _MOCK_ATTEMPT_LOCK:
+                attempt = _MOCK_ATTEMPT_COUNTS.get(key, 0) + 1
+                _MOCK_ATTEMPT_COUNTS[key] = attempt
+            if attempt == 1:
+                raise RuntimeError(f"mock transient step failure for {request.step_id}")
+        blocked_steps = _env_step_set("MOCK_BLOCK_STEP")
+        evidence = _mock_evidence_from_prompt(request.user_prompt)
+        ungrounded_steps = _env_step_set("MOCK_UNGROUNDED_STEP")
+        ungrounded_once = _env_step_set("MOCK_UNGROUNDED_ONCE")
+        ungrounded = request.step_id in ungrounded_steps
+        if request.step_id in ungrounded_once:
+            key = f"{request.run_id}|{request.work_id}|{request.step_id}"
+            with _MOCK_ATTEMPT_LOCK:
+                count = _MOCK_UNGROUNDED_COUNTS.get(key, 0) + 1
+                _MOCK_UNGROUNDED_COUNTS[key] = count
+            if count == 1:
+                ungrounded = True
+        if ungrounded:
+            evidence = _mock_ungrounded_evidence()
+        open_questions = _mock_open_questions(request.step_id)
+        confidence = 0.85 if request.step_id in _ORDER_STEP_IDS else 0.5
+        confidence_step = os.environ.get("MOCK_CONFIDENCE_STEP", "").strip()
+        if confidence_step and request.step_id == confidence_step:
+            confidence = _env_float("MOCK_CONFIDENCE", confidence)
+        payload = {
+            "summary": f"mock result for {request.step_id} in {request.work_id}",
+            "evidence": evidence,
+            "confidence": confidence,
+            "open_questions": open_questions,
+            "answer": _mock_answer_for_step(
+                request.step_id, request.user_prompt, request.work_id
+            ),
+            "blocked_reason": (
+                "mock refused to proceed" if request.step_id in blocked_steps else None
+            ),
+        }
+        text = json.dumps(payload, ensure_ascii=False)
+        usage = self._usage(request, text)
+        truncated_steps = _env_step_set("MOCK_TRUNCATED_STEP")
+        truncated_once = _env_step_set("MOCK_TRUNCATED_ONCE")
+        truncated = request.step_id in truncated_steps
+        if request.step_id in truncated_once:
+            key = f"{request.run_id}|{request.work_id}|{request.step_id}"
+            with _MOCK_ATTEMPT_LOCK:
+                count = _MOCK_TRUNCATED_COUNTS.get(key, 0) + 1
+                _MOCK_TRUNCATED_COUNTS[key] = count
+            if count == 1:
+                truncated = True
+        if truncated:
+            usage.finish_reason = "length"
+        return LLMCallResult(text=text, usage=usage)
+
+    def compress_context(self, request: CompressionCallInput) -> LLMCallResult:
+        self._wait()
+        if _env_flag("MOCK_FAIL_COMPRESS"):
+            raise RuntimeError("mock compression failure")
+        evidence_match = _EVIDENCE_LINE_RE.search(request.user_prompt)
+        preserved = ""
+        if evidence_match:
+            preserved = (
+                "\n- claim: "
+                + evidence_match.group("claim").strip()
+                + " | quote: "
+                + evidence_match.group("quote").strip()
+                + " | source: "
+                + evidence_match.group("source").strip()
+            )
+        compressed = (
+            f"mock compressed upstream for {request.step_id} in {request.work_id}; "
+            f"preserved key evidence:{preserved}"
+        )
+        text = json.dumps(
+            {"compressed_context": compressed},
+            ensure_ascii=False,
+        )
+        return LLMCallResult(text=text, usage=self._usage(request, text))
+
+
+class DeepSeekProvider:
+    """OpenAI-compatible client pointed at DeepSeek's chat-completions API."""
+
+    name = "deepseek"
+
+    def __init__(self) -> None:
+        key = os.environ.get("DEEPSEEK_API_KEY")
+        if not key:
+            raise RuntimeError("DEEPSEEK_API_KEY is not set in the worker environment")
+        from openai import OpenAI
+
+        self._client = OpenAI(
+            api_key=key,
+            base_url=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+            timeout=float(os.environ.get("DEEPSEEK_TIMEOUT_SECONDS", "90")),
+            max_retries=int(os.environ.get("DEEPSEEK_MAX_RETRIES", "0")),
+        )
+
+    def _call(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        model: str,
+        max_output_tokens: int,
+        temperature: float,
+    ) -> LLMCallResult:
+        started = time.perf_counter()
+        response = self._client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+            max_tokens=max_output_tokens,
+            response_format={"type": "json_object"},
+            extra_body={"thinking": {"type": "disabled"}},
+            stream=False,
+        )
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        if not response.choices:
+            raise RuntimeError("DeepSeek returned no choices")
+        choice = response.choices[0]
+        message = choice.message
+        content = message.content
+        if not isinstance(content, str) or not content.strip():
+            raise RuntimeError("DeepSeek returned empty content")
+        raw_usage = response.usage
+        extra = getattr(raw_usage, "model_extra", None) or {}
+        cache_hit = (
+            getattr(raw_usage, "prompt_cache_hit_tokens", None)
+            if raw_usage is not None
+            else None
+        )
+        if cache_hit is None:
+            details = getattr(raw_usage, "prompt_tokens_details", None)
+            cache_hit = getattr(details, "cached_tokens", 0) if details else 0
+        if cache_hit is None:
+            cache_hit = extra.get("prompt_cache_hit_tokens", 0)
+        cache_miss = (
+            getattr(raw_usage, "prompt_cache_miss_tokens", None)
+            if raw_usage is not None
+            else None
+        )
+        if cache_miss is None:
+            cache_miss = extra.get("prompt_cache_miss_tokens")
+        prompt_tokens = int(getattr(raw_usage, "prompt_tokens", 0) or 0)
+        completion_tokens = int(getattr(raw_usage, "completion_tokens", 0) or 0)
+        if cache_miss is None:
+            cache_miss = max(0, prompt_tokens - int(cache_hit or 0))
+        usage = Usage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=int(getattr(raw_usage, "total_tokens", 0) or 0)
+            or prompt_tokens + completion_tokens,
+            prompt_cache_hit_tokens=int(cache_hit or 0),
+            prompt_cache_miss_tokens=int(cache_miss or 0),
+            model=str(getattr(response, "model", model)),
+            finish_reason=str(getattr(choice, "finish_reason", "") or ""),
+            latency_ms=elapsed_ms,
+        )
+        return LLMCallResult(text=content.strip(), usage=usage)
+
+    def run_step(self, request: AgentCallInput) -> LLMCallResult:
+        return self._call(
+            system_prompt=request.system_prompt,
+            user_prompt=request.user_prompt,
+            model=request.model,
+            max_output_tokens=request.max_output_tokens,
+            temperature=request.temperature,
+        )
+
+    def compress_context(self, request: CompressionCallInput) -> LLMCallResult:
+        return self._call(
+            system_prompt=request.system_prompt,
+            user_prompt=request.user_prompt,
+            model=request.model,
+            max_output_tokens=request.max_output_tokens,
+            temperature=request.temperature,
+        )
+
+
+@lru_cache(maxsize=4)
+def _provider_for(name: str) -> AgentProvider:
+    normalized = name.strip().lower()
+    if normalized in {"mock", "fixture", "fixtures"}:
+        return MockProvider()
+    if normalized in {"deepseek", "real"}:
+        return DeepSeekProvider()
+    raise RuntimeError(f"Unknown AGENT_PROVIDER={name!r}; use 'mock' or 'deepseek'.")
+
+
+def get_provider(name: str) -> AgentProvider:
+    return _provider_for(name)

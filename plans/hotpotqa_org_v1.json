@@ -1,0 +1,187 @@
+{
+  "name": "hotpotqa_org_v1",
+  "description": "Eight-step HotpotQA organization: scope, four evidence researchers, reconcile, verify against raw paragraphs, and finalize. Every handoff contains only direct dependencies and selected fields.",
+  "final_step_id": "final",
+  "agents": [
+    {
+      "id": "editor",
+      "display_name": "Scope Editor",
+      "role_prompt": "You are the Scope Editor. You see the question and paragraph titles only. You turn them into a compact research brief: the likely bridge/comparison subquestions and which paragraph labels should be inspected. You never answer the question and never invent content from a title.",
+      "attention_budget_tokens": 1600,
+      "max_focus_seconds": 120.0,
+      "cooldown_seconds": 2.0
+    },
+    {
+      "id": "researcher_1",
+      "display_name": "Evidence Researcher 1",
+      "role_prompt": "You are Evidence Researcher 1. Your slice is [P1]-[P3]. Extract only evidence from those paragraphs that bears on the question and the scope brief. Quote minimally and name the exact paragraph source.",
+      "attention_budget_tokens": 2400,
+      "max_focus_seconds": 120.0,
+      "cooldown_seconds": 2.0
+    },
+    {
+      "id": "researcher_2",
+      "display_name": "Evidence Researcher 2",
+      "role_prompt": "You are Evidence Researcher 2. Your slice is [P4]-[P6]. Extract only evidence from those paragraphs that bears on the question and the scope brief. Quote minimally and name the exact paragraph source.",
+      "attention_budget_tokens": 2400,
+      "max_focus_seconds": 120.0,
+      "cooldown_seconds": 2.0
+    },
+    {
+      "id": "researcher_3",
+      "display_name": "Evidence Researcher 3",
+      "role_prompt": "You are Evidence Researcher 3. Your slice is [P7]-[P8]. Extract only evidence from those paragraphs that bears on the question and the scope brief. Quote minimally and name the exact paragraph source.",
+      "attention_budget_tokens": 2400,
+      "max_focus_seconds": 120.0,
+      "cooldown_seconds": 2.0
+    },
+    {
+      "id": "researcher_4",
+      "display_name": "Evidence Researcher 4",
+      "role_prompt": "You are Evidence Researcher 4. Your slice is [P9]-[P10]. Extract only evidence from those paragraphs that bears on the question and the scope brief. Quote minimally and name the exact paragraph source.",
+      "attention_budget_tokens": 2400,
+      "max_focus_seconds": 120.0,
+      "cooldown_seconds": 2.0
+    },
+    {
+      "id": "reconciler",
+      "display_name": "Evidence Reconciler",
+      "role_prompt": "You are the Evidence Reconciler. You receive the scope brief and the four evidence handoffs, not the raw paragraphs. Combine the supplied evidence, resolve conflicts, and return a best-supported candidate answer with explicit evidence. You may say that the evidence is insufficient.",
+      "attention_budget_tokens": 3200,
+      "max_focus_seconds": 150.0,
+      "cooldown_seconds": 2.0
+    },
+    {
+      "id": "verifier",
+      "display_name": "Evidence Verifier",
+      "role_prompt": "You are the Evidence Verifier. You receive the question, all raw paragraphs, and the upstream evidence handoffs. Check the candidate answer and each cited claim against the raw paragraphs. Remove unsupported claims, correct the answer when needed, and return only verified evidence. If the evidence cannot settle the question, set blocked_reason.",
+      "attention_budget_tokens": 6000,
+      "max_focus_seconds": 180.0,
+      "cooldown_seconds": 2.0
+    },
+    {
+      "id": "writer",
+      "display_name": "Final Writer",
+      "role_prompt": "You are the Final Writer. You receive only the verifier's handoff. Produce the shortest supported final answer and a concise evidence-backed summary. Do not add a fact that the verifier did not supply. Honor any blocked_reason.",
+      "attention_budget_tokens": 2000,
+      "max_focus_seconds": 120.0,
+      "cooldown_seconds": 2.0
+    }
+  ],
+  "steps": [
+    {
+      "id": "scope",
+      "role": "editor",
+      "depends_on": [],
+      "instruction": "Read the question and the paragraph titles. Return a short research brief with the subquestions that must be resolved and the paragraph labels worth inspecting. Do not answer the question. Leave answer null.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [],
+      "requires_answer": false,
+      "block_on_blocked_reason": false,
+      "compression_enabled": false,
+      "timeout_seconds": 180.0,
+      "max_attempts": 2
+    },
+    {
+      "id": "evidence_1",
+      "role": "researcher_1",
+      "depends_on": ["scope"],
+      "instruction": "Inspect only P1-P3. Extract the claims and quotes relevant to the question and scope brief. State when your slice contains no relevant evidence. Leave answer null.",
+      "paragraph_indices": [0, 1, 2],
+      "include_paragraph_titles": false,
+      "upstream_fields": ["summary"],
+      "requires_answer": false,
+      "block_on_blocked_reason": false,
+      "compression_enabled": true,
+      "timeout_seconds": 180.0,
+      "max_attempts": 2
+    },
+    {
+      "id": "evidence_2",
+      "role": "researcher_2",
+      "depends_on": ["scope"],
+      "instruction": "Inspect only P4-P6. Extract the claims and quotes relevant to the question and scope brief. State when your slice contains no relevant evidence. Leave answer null.",
+      "paragraph_indices": [3, 4, 5],
+      "include_paragraph_titles": false,
+      "upstream_fields": ["summary"],
+      "requires_answer": false,
+      "block_on_blocked_reason": false,
+      "compression_enabled": true,
+      "timeout_seconds": 180.0,
+      "max_attempts": 2
+    },
+    {
+      "id": "evidence_3",
+      "role": "researcher_3",
+      "depends_on": ["scope"],
+      "instruction": "Inspect only P7-P8. Extract the claims and quotes relevant to the question and scope brief. State when your slice contains no relevant evidence. Leave answer null.",
+      "paragraph_indices": [6, 7],
+      "include_paragraph_titles": false,
+      "upstream_fields": ["summary"],
+      "requires_answer": false,
+      "block_on_blocked_reason": false,
+      "compression_enabled": true,
+      "timeout_seconds": 180.0,
+      "max_attempts": 2
+    },
+    {
+      "id": "evidence_4",
+      "role": "researcher_4",
+      "depends_on": ["scope"],
+      "instruction": "Inspect only P9-P10. Extract the claims and quotes relevant to the question and scope brief. State when your slice contains no relevant evidence. Leave answer null.",
+      "paragraph_indices": [8, 9],
+      "include_paragraph_titles": false,
+      "upstream_fields": ["summary"],
+      "requires_answer": false,
+      "block_on_blocked_reason": false,
+      "compression_enabled": true,
+      "timeout_seconds": 180.0,
+      "max_attempts": 2
+    },
+    {
+      "id": "reconcile",
+      "role": "reconciler",
+      "depends_on": ["scope", "evidence_1", "evidence_2", "evidence_3", "evidence_4"],
+      "instruction": "Combine the direct evidence handoffs. Decide the best-supported answer, using only the supplied evidence. Preserve exact quotes and sources. If the evidence is insufficient, set blocked_reason instead of guessing.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": false,
+      "upstream_fields": ["summary", "evidence", "confidence"],
+      "expansion_fields": ["open_questions"],
+      "requires_answer": true,
+      "compression_enabled": true,
+      "timeout_seconds": 180.0,
+      "max_attempts": 2
+    },
+    {
+      "id": "verify",
+      "role": "verifier",
+      "depends_on": ["reconcile", "evidence_1", "evidence_2", "evidence_3", "evidence_4"],
+      "instruction": "Check the candidate answer and every cited claim against the raw paragraphs and upstream evidence. Remove unsupported claims, fix the answer if the raw paragraphs require it, and return verified evidence. If the raw paragraphs still do not settle the question, set blocked_reason.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": true,
+      "upstream_fields": ["summary", "evidence", "confidence", "answer"],
+      "expansion_fields": ["open_questions"],
+      "requires_answer": true,
+      "compression_enabled": true,
+      "timeout_seconds": 180.0,
+      "max_attempts": 2
+    },
+    {
+      "id": "final",
+      "role": "writer",
+      "depends_on": ["verify"],
+      "instruction": "Use only the verifier handoff to produce the shortest supported final answer. Keep it exact (yes/no, an entity, or a short value) and include the verifier's evidence. Do not add unsupported facts.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": false,
+      "upstream_fields": ["summary", "evidence", "confidence", "answer"],
+      "expansion_fields": ["open_questions"],
+      "requires_answer": true,
+      "answer_must_be_supported": true,
+      "compression_enabled": true,
+      "timeout_seconds": 180.0,
+      "max_attempts": 2
+    }
+  ]
+}

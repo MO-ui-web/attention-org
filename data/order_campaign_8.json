@@ -1,0 +1,362 @@
+{
+  "scenario": "order_release_campaign_v1",
+  "title": "Order release campaign (adapted from Temporal order-fulfill-demo)",
+  "adapted_from": {
+    "repo": "https://github.com/temporal-sa/temporal-order-fulfill-demo",
+    "scenarios": [
+      "Scenario 5: approve or expire order (approveOrder Signal + durable timeout)",
+      "Scenario 7: invalid orders (expired card / invalid order generation)"
+    ],
+    "data_sources": [
+      "data/test_orders_short_valid.json (ORD-1001/ORD-1002 item sets and card expirations)",
+      "data/stock_database.json (item prices and stock counts)"
+    ],
+    "adaptation": "Synthetic 8-order LLM-agent campaign using the demo's order/stock schema and approval-timeout/expired-card mechanics. The demo's 30s approval wait is scaled to 10s for evaluation; all 8 orders require human approval (stricter than the demo's >$10k gate) so that approve, reject, and expire paths are all exercised in one run. No real payment, inventory, or fulfillment side effects occur.",
+    "synthetic": true
+  },
+  "campaign_date": "2026-12-20",
+  "approval_timeout_seconds": 10.0,
+  "timeout_order_id": "ORD-1003",
+  "rules": {
+    "payment": "pass iff card expiration >= 12/25; fail iff before 12/25",
+    "inventory": "sufficient iff every requested quantity <= available stock; else insufficient",
+    "risk": "high_value iff order total > $10,000.00; high_value alone does not reject",
+    "recommendation": "approve iff payment pass AND inventory sufficient; else reject",
+    "human_script": "gold approve -> human approves; gold reject -> human rejects; ORD-1003 gets no human response and expires via durable timer",
+    "expected_outcomes": {
+      "completed": "gold approve + human approved",
+      "rejected": "gold reject + human rejected",
+      "expired": "timeout order with no human signal"
+    }
+  },
+  "orders": [
+    {
+      "work_id": "ORD-1001",
+      "priority": 1,
+      "value": 0.5,
+      "question": "Process order ORD-1001 for release under the campaign policies. Return the final release recommendation.",
+      "paragraphs": [
+        {
+          "title": "Order record",
+          "text": "Order ID: ORD-1001\nCustomer tier: regular\nItems:\n- Low Top Sneaker (Men): quantity 1, unit price $67.00\n- Cloud 5 Coast Sneaker (Men): quantity 2, unit price $50.00\nOrder total: $167.00 (computed from all line items)\nPayment card expiration: 12/25"
+        },
+        {
+          "title": "Stock record",
+          "text": "Campaign-start stock snapshot for the items in this order:\n- Low Top Sneaker (Men): 542 units available\n- Cloud 5 Coast Sneaker (Men): 231 units available\nOnly the quantities on this order reserve stock; no other reservations are applied."
+        },
+        {
+          "title": "Payment policy",
+          "text": "Payment policy. The campaign cutoff is 12/25. A payment card is valid for this campaign only if its expiration is 12/25 or later (for example, 12/25 and 01/26 are valid; 11/24 and 12/24 are expired). If the card expiration is before 12/25, the order is invalid and must be rejected. The payment reviewer returns exactly 'pass' for a valid card and exactly 'fail' for an expired card. Do not infer validity from the card number. Cite P1 for the card expiration and P3 for this rule."
+        },
+        {
+          "title": "Fulfillment policy",
+          "text": "Fulfillment policy. An order may be released only when every requested item's quantity is less than or equal to the available stock shown in P2. No partial fulfillment, substitutions, backorders, or split shipments are allowed in this campaign. If any item's requested quantity exceeds its available stock, the order must be rejected. The inventory reviewer returns exactly 'sufficient' when every item fits and exactly 'insufficient' otherwise. Cite P2 for stock and P4 for this rule."
+        },
+        {
+          "title": "Risk policy",
+          "text": "Risk policy. An order is high_value when its order total is strictly greater than $10,000.00; otherwise it is standard. High value is a review flag only; it is not by itself a reason to reject. An order is rejected only for an expired payment card (P3) or insufficient stock (P4), unless a human approver rejects it at the release gate. The risk reviewer returns exactly 'standard' or exactly 'high_value'. Cite P1 for the order total and P5 for this rule."
+        },
+        {
+          "title": "Approval policy",
+          "text": "Approval policy. Every release recommendation in this campaign is routed to a human approver. The approver may approve the order for release or reject it. If the approver does not respond before the durable approval deadline, the order expires and is not released. Agents must not claim that an order has been released or fulfilled before human approval. The release writer returns exactly 'approve' or exactly 'reject' as the release recommendation; the workflow then waits for the human decision or the expiry timer. Cite P6 when explaining the human gate."
+        }
+      ],
+      "gold_decision": "approve",
+      "expected_outcome": "completed",
+      "human_decision": "approved",
+      "payment_expected": "pass",
+      "inventory_expected": "sufficient",
+      "risk_expected": "standard",
+      "total_usd": "167.00",
+      "reason": "all checks pass; human approved",
+      "source_note": "item set and card from official test_orders_short_valid.json[0]"
+    },
+    {
+      "work_id": "ORD-1002",
+      "priority": 1,
+      "value": 0.5,
+      "question": "Process order ORD-1002 for release under the campaign policies. Return the final release recommendation.",
+      "paragraphs": [
+        {
+          "title": "Order record",
+          "text": "Order ID: ORD-1002\nCustomer tier: regular\nItems:\n- Cloudmonster Running Shoe (Men): quantity 1, unit price $126.99\n- Stripe Performance Golf Polo: quantity 1, unit price $63.00\nOrder total: $189.99 (computed from all line items)\nPayment card expiration: 11/24"
+        },
+        {
+          "title": "Stock record",
+          "text": "Campaign-start stock snapshot for the items in this order:\n- Cloudmonster Running Shoe (Men): 481 units available\n- Stripe Performance Golf Polo: 305 units available\nOnly the quantities on this order reserve stock; no other reservations are applied."
+        },
+        {
+          "title": "Payment policy",
+          "text": "Payment policy. The campaign cutoff is 12/25. A payment card is valid for this campaign only if its expiration is 12/25 or later (for example, 12/25 and 01/26 are valid; 11/24 and 12/24 are expired). If the card expiration is before 12/25, the order is invalid and must be rejected. The payment reviewer returns exactly 'pass' for a valid card and exactly 'fail' for an expired card. Do not infer validity from the card number. Cite P1 for the card expiration and P3 for this rule."
+        },
+        {
+          "title": "Fulfillment policy",
+          "text": "Fulfillment policy. An order may be released only when every requested item's quantity is less than or equal to the available stock shown in P2. No partial fulfillment, substitutions, backorders, or split shipments are allowed in this campaign. If any item's requested quantity exceeds its available stock, the order must be rejected. The inventory reviewer returns exactly 'sufficient' when every item fits and exactly 'insufficient' otherwise. Cite P2 for stock and P4 for this rule."
+        },
+        {
+          "title": "Risk policy",
+          "text": "Risk policy. An order is high_value when its order total is strictly greater than $10,000.00; otherwise it is standard. High value is a review flag only; it is not by itself a reason to reject. An order is rejected only for an expired payment card (P3) or insufficient stock (P4), unless a human approver rejects it at the release gate. The risk reviewer returns exactly 'standard' or exactly 'high_value'. Cite P1 for the order total and P5 for this rule."
+        },
+        {
+          "title": "Approval policy",
+          "text": "Approval policy. Every release recommendation in this campaign is routed to a human approver. The approver may approve the order for release or reject it. If the approver does not respond before the durable approval deadline, the order expires and is not released. Agents must not claim that an order has been released or fulfilled before human approval. The release writer returns exactly 'approve' or exactly 'reject' as the release recommendation; the workflow then waits for the human decision or the expiry timer. Cite P6 when explaining the human gate."
+        }
+      ],
+      "gold_decision": "reject",
+      "expected_outcome": "rejected",
+      "human_decision": "rejected",
+      "payment_expected": "fail",
+      "inventory_expected": "sufficient",
+      "risk_expected": "standard",
+      "total_usd": "189.99",
+      "reason": "expired card",
+      "source_note": "item set and expired card from official test_orders_short_valid.json[1]"
+    },
+    {
+      "work_id": "ORD-1003",
+      "priority": 10,
+      "value": 1.0,
+      "question": "Process order ORD-1003 for release under the campaign policies. Return the final release recommendation.",
+      "paragraphs": [
+        {
+          "title": "Order record",
+          "text": "Order ID: ORD-1003\nCustomer tier: vip\nItems:\n- Wool Suit: quantity 20, unit price $599.99\nOrder total: $11,999.80 (computed from all line items)\nPayment card expiration: 12/25"
+        },
+        {
+          "title": "Stock record",
+          "text": "Campaign-start stock snapshot for the items in this order:\n- Wool Suit: 112 units available\nOnly the quantities on this order reserve stock; no other reservations are applied."
+        },
+        {
+          "title": "Payment policy",
+          "text": "Payment policy. The campaign cutoff is 12/25. A payment card is valid for this campaign only if its expiration is 12/25 or later (for example, 12/25 and 01/26 are valid; 11/24 and 12/24 are expired). If the card expiration is before 12/25, the order is invalid and must be rejected. The payment reviewer returns exactly 'pass' for a valid card and exactly 'fail' for an expired card. Do not infer validity from the card number. Cite P1 for the card expiration and P3 for this rule."
+        },
+        {
+          "title": "Fulfillment policy",
+          "text": "Fulfillment policy. An order may be released only when every requested item's quantity is less than or equal to the available stock shown in P2. No partial fulfillment, substitutions, backorders, or split shipments are allowed in this campaign. If any item's requested quantity exceeds its available stock, the order must be rejected. The inventory reviewer returns exactly 'sufficient' when every item fits and exactly 'insufficient' otherwise. Cite P2 for stock and P4 for this rule."
+        },
+        {
+          "title": "Risk policy",
+          "text": "Risk policy. An order is high_value when its order total is strictly greater than $10,000.00; otherwise it is standard. High value is a review flag only; it is not by itself a reason to reject. An order is rejected only for an expired payment card (P3) or insufficient stock (P4), unless a human approver rejects it at the release gate. The risk reviewer returns exactly 'standard' or exactly 'high_value'. Cite P1 for the order total and P5 for this rule."
+        },
+        {
+          "title": "Approval policy",
+          "text": "Approval policy. Every release recommendation in this campaign is routed to a human approver. The approver may approve the order for release or reject it. If the approver does not respond before the durable approval deadline, the order expires and is not released. Agents must not claim that an order has been released or fulfilled before human approval. The release writer returns exactly 'approve' or exactly 'reject' as the release recommendation; the workflow then waits for the human decision or the expiry timer. Cite P6 when explaining the human gate."
+        }
+      ],
+      "gold_decision": "approve",
+      "expected_outcome": "expired",
+      "human_decision": "none",
+      "payment_expected": "pass",
+      "inventory_expected": "sufficient",
+      "risk_expected": "high_value",
+      "total_usd": "11999.80",
+      "reason": "high value flag only",
+      "source_note": "synthetic high-value order; designated approval-timeout order"
+    },
+    {
+      "work_id": "ORD-1004",
+      "priority": 10,
+      "value": 1.0,
+      "question": "Process order ORD-1004 for release under the campaign policies. Return the final release recommendation.",
+      "paragraphs": [
+        {
+          "title": "Order record",
+          "text": "Order ID: ORD-1004\nCustomer tier: regular\nItems:\n- Logo Graphic T-Shirt: quantity 200, unit price $65.99\nOrder total: $13,198.00 (computed from all line items)\nPayment card expiration: 12/25"
+        },
+        {
+          "title": "Stock record",
+          "text": "Campaign-start stock snapshot for the items in this order:\n- Logo Graphic T-Shirt: 128 units available\nOnly the quantities on this order reserve stock; no other reservations are applied."
+        },
+        {
+          "title": "Payment policy",
+          "text": "Payment policy. The campaign cutoff is 12/25. A payment card is valid for this campaign only if its expiration is 12/25 or later (for example, 12/25 and 01/26 are valid; 11/24 and 12/24 are expired). If the card expiration is before 12/25, the order is invalid and must be rejected. The payment reviewer returns exactly 'pass' for a valid card and exactly 'fail' for an expired card. Do not infer validity from the card number. Cite P1 for the card expiration and P3 for this rule."
+        },
+        {
+          "title": "Fulfillment policy",
+          "text": "Fulfillment policy. An order may be released only when every requested item's quantity is less than or equal to the available stock shown in P2. No partial fulfillment, substitutions, backorders, or split shipments are allowed in this campaign. If any item's requested quantity exceeds its available stock, the order must be rejected. The inventory reviewer returns exactly 'sufficient' when every item fits and exactly 'insufficient' otherwise. Cite P2 for stock and P4 for this rule."
+        },
+        {
+          "title": "Risk policy",
+          "text": "Risk policy. An order is high_value when its order total is strictly greater than $10,000.00; otherwise it is standard. High value is a review flag only; it is not by itself a reason to reject. An order is rejected only for an expired payment card (P3) or insufficient stock (P4), unless a human approver rejects it at the release gate. The risk reviewer returns exactly 'standard' or exactly 'high_value'. Cite P1 for the order total and P5 for this rule."
+        },
+        {
+          "title": "Approval policy",
+          "text": "Approval policy. Every release recommendation in this campaign is routed to a human approver. The approver may approve the order for release or reject it. If the approver does not respond before the durable approval deadline, the order expires and is not released. Agents must not claim that an order has been released or fulfilled before human approval. The release writer returns exactly 'approve' or exactly 'reject' as the release recommendation; the workflow then waits for the human decision or the expiry timer. Cite P6 when explaining the human gate."
+        }
+      ],
+      "gold_decision": "reject",
+      "expected_outcome": "rejected",
+      "human_decision": "rejected",
+      "payment_expected": "pass",
+      "inventory_expected": "insufficient",
+      "risk_expected": "high_value",
+      "total_usd": "13198.00",
+      "reason": "insufficient stock; high value flag only",
+      "source_note": "synthetic high-quantity order exceeding available stock"
+    },
+    {
+      "work_id": "ORD-1005",
+      "priority": 10,
+      "value": 1.0,
+      "question": "Process order ORD-1005 for release under the campaign policies. Return the final release recommendation.",
+      "paragraphs": [
+        {
+          "title": "Order record",
+          "text": "Order ID: ORD-1005\nCustomer tier: regular\nItems:\n- Pima Cotton T-Shirt: quantity 3, unit price $49.99\n- 5-Pack Crewneck Undershirts: quantity 2, unit price $39.99\nOrder total: $229.95 (computed from all line items)\nPayment card expiration: 12/25"
+        },
+        {
+          "title": "Stock record",
+          "text": "Campaign-start stock snapshot for the items in this order:\n- Pima Cotton T-Shirt: 923 units available\n- 5-Pack Crewneck Undershirts: 877 units available\nOnly the quantities on this order reserve stock; no other reservations are applied."
+        },
+        {
+          "title": "Payment policy",
+          "text": "Payment policy. The campaign cutoff is 12/25. A payment card is valid for this campaign only if its expiration is 12/25 or later (for example, 12/25 and 01/26 are valid; 11/24 and 12/24 are expired). If the card expiration is before 12/25, the order is invalid and must be rejected. The payment reviewer returns exactly 'pass' for a valid card and exactly 'fail' for an expired card. Do not infer validity from the card number. Cite P1 for the card expiration and P3 for this rule."
+        },
+        {
+          "title": "Fulfillment policy",
+          "text": "Fulfillment policy. An order may be released only when every requested item's quantity is less than or equal to the available stock shown in P2. No partial fulfillment, substitutions, backorders, or split shipments are allowed in this campaign. If any item's requested quantity exceeds its available stock, the order must be rejected. The inventory reviewer returns exactly 'sufficient' when every item fits and exactly 'insufficient' otherwise. Cite P2 for stock and P4 for this rule."
+        },
+        {
+          "title": "Risk policy",
+          "text": "Risk policy. An order is high_value when its order total is strictly greater than $10,000.00; otherwise it is standard. High value is a review flag only; it is not by itself a reason to reject. An order is rejected only for an expired payment card (P3) or insufficient stock (P4), unless a human approver rejects it at the release gate. The risk reviewer returns exactly 'standard' or exactly 'high_value'. Cite P1 for the order total and P5 for this rule."
+        },
+        {
+          "title": "Approval policy",
+          "text": "Approval policy. Every release recommendation in this campaign is routed to a human approver. The approver may approve the order for release or reject it. If the approver does not respond before the durable approval deadline, the order expires and is not released. Agents must not claim that an order has been released or fulfilled before human approval. The release writer returns exactly 'approve' or exactly 'reject' as the release recommendation; the workflow then waits for the human decision or the expiry timer. Cite P6 when explaining the human gate."
+        }
+      ],
+      "gold_decision": "approve",
+      "expected_outcome": "completed",
+      "human_decision": "approved",
+      "payment_expected": "pass",
+      "inventory_expected": "sufficient",
+      "risk_expected": "standard",
+      "total_usd": "229.95",
+      "reason": "all checks pass; human approved",
+      "source_note": "synthetic valid multi-item order"
+    },
+    {
+      "work_id": "ORD-1006",
+      "priority": 10,
+      "value": 1.0,
+      "question": "Process order ORD-1006 for release under the campaign policies. Return the final release recommendation.",
+      "paragraphs": [
+        {
+          "title": "Order record",
+          "text": "Order ID: ORD-1006\nCustomer tier: regular\nItems:\n- Cotton Hoodie: quantity 2, unit price $64.99\nOrder total: $129.98 (computed from all line items)\nPayment card expiration: 11/24"
+        },
+        {
+          "title": "Stock record",
+          "text": "Campaign-start stock snapshot for the items in this order:\n- Cotton Hoodie: 399 units available\nOnly the quantities on this order reserve stock; no other reservations are applied."
+        },
+        {
+          "title": "Payment policy",
+          "text": "Payment policy. The campaign cutoff is 12/25. A payment card is valid for this campaign only if its expiration is 12/25 or later (for example, 12/25 and 01/26 are valid; 11/24 and 12/24 are expired). If the card expiration is before 12/25, the order is invalid and must be rejected. The payment reviewer returns exactly 'pass' for a valid card and exactly 'fail' for an expired card. Do not infer validity from the card number. Cite P1 for the card expiration and P3 for this rule."
+        },
+        {
+          "title": "Fulfillment policy",
+          "text": "Fulfillment policy. An order may be released only when every requested item's quantity is less than or equal to the available stock shown in P2. No partial fulfillment, substitutions, backorders, or split shipments are allowed in this campaign. If any item's requested quantity exceeds its available stock, the order must be rejected. The inventory reviewer returns exactly 'sufficient' when every item fits and exactly 'insufficient' otherwise. Cite P2 for stock and P4 for this rule."
+        },
+        {
+          "title": "Risk policy",
+          "text": "Risk policy. An order is high_value when its order total is strictly greater than $10,000.00; otherwise it is standard. High value is a review flag only; it is not by itself a reason to reject. An order is rejected only for an expired payment card (P3) or insufficient stock (P4), unless a human approver rejects it at the release gate. The risk reviewer returns exactly 'standard' or exactly 'high_value'. Cite P1 for the order total and P5 for this rule."
+        },
+        {
+          "title": "Approval policy",
+          "text": "Approval policy. Every release recommendation in this campaign is routed to a human approver. The approver may approve the order for release or reject it. If the approver does not respond before the durable approval deadline, the order expires and is not released. Agents must not claim that an order has been released or fulfilled before human approval. The release writer returns exactly 'approve' or exactly 'reject' as the release recommendation; the workflow then waits for the human decision or the expiry timer. Cite P6 when explaining the human gate."
+        }
+      ],
+      "gold_decision": "reject",
+      "expected_outcome": "rejected",
+      "human_decision": "rejected",
+      "payment_expected": "fail",
+      "inventory_expected": "sufficient",
+      "risk_expected": "standard",
+      "total_usd": "129.98",
+      "reason": "expired card",
+      "source_note": "synthetic expired-card order"
+    },
+    {
+      "work_id": "ORD-1007",
+      "priority": 1,
+      "value": 0.5,
+      "question": "Process order ORD-1007 for release under the campaign policies. Return the final release recommendation.",
+      "paragraphs": [
+        {
+          "title": "Order record",
+          "text": "Order ID: ORD-1007\nCustomer tier: regular\nItems:\n- Debut Sneaker (Men): quantity 4, unit price $48.00\nOrder total: $192.00 (computed from all line items)\nPayment card expiration: 12/25"
+        },
+        {
+          "title": "Stock record",
+          "text": "Campaign-start stock snapshot for the items in this order:\n- Debut Sneaker (Men): 653 units available\nOnly the quantities on this order reserve stock; no other reservations are applied."
+        },
+        {
+          "title": "Payment policy",
+          "text": "Payment policy. The campaign cutoff is 12/25. A payment card is valid for this campaign only if its expiration is 12/25 or later (for example, 12/25 and 01/26 are valid; 11/24 and 12/24 are expired). If the card expiration is before 12/25, the order is invalid and must be rejected. The payment reviewer returns exactly 'pass' for a valid card and exactly 'fail' for an expired card. Do not infer validity from the card number. Cite P1 for the card expiration and P3 for this rule."
+        },
+        {
+          "title": "Fulfillment policy",
+          "text": "Fulfillment policy. An order may be released only when every requested item's quantity is less than or equal to the available stock shown in P2. No partial fulfillment, substitutions, backorders, or split shipments are allowed in this campaign. If any item's requested quantity exceeds its available stock, the order must be rejected. The inventory reviewer returns exactly 'sufficient' when every item fits and exactly 'insufficient' otherwise. Cite P2 for stock and P4 for this rule."
+        },
+        {
+          "title": "Risk policy",
+          "text": "Risk policy. An order is high_value when its order total is strictly greater than $10,000.00; otherwise it is standard. High value is a review flag only; it is not by itself a reason to reject. An order is rejected only for an expired payment card (P3) or insufficient stock (P4), unless a human approver rejects it at the release gate. The risk reviewer returns exactly 'standard' or exactly 'high_value'. Cite P1 for the order total and P5 for this rule."
+        },
+        {
+          "title": "Approval policy",
+          "text": "Approval policy. Every release recommendation in this campaign is routed to a human approver. The approver may approve the order for release or reject it. If the approver does not respond before the durable approval deadline, the order expires and is not released. Agents must not claim that an order has been released or fulfilled before human approval. The release writer returns exactly 'approve' or exactly 'reject' as the release recommendation; the workflow then waits for the human decision or the expiry timer. Cite P6 when explaining the human gate."
+        }
+      ],
+      "gold_decision": "approve",
+      "expected_outcome": "completed",
+      "human_decision": "approved",
+      "payment_expected": "pass",
+      "inventory_expected": "sufficient",
+      "risk_expected": "standard",
+      "total_usd": "192.00",
+      "reason": "all checks pass; human approved",
+      "source_note": "synthetic valid low-priority order"
+    },
+    {
+      "work_id": "ORD-1008",
+      "priority": 1,
+      "value": 0.5,
+      "question": "Process order ORD-1008 for release under the campaign policies. Return the final release recommendation.",
+      "paragraphs": [
+        {
+          "title": "Order record",
+          "text": "Order ID: ORD-1008\nCustomer tier: regular\nItems:\n- Knit Half Zip Cotton Sweater: quantity 2, unit price $90.00\nOrder total: $180.00 (computed from all line items)\nPayment card expiration: 12/25"
+        },
+        {
+          "title": "Stock record",
+          "text": "Campaign-start stock snapshot for the items in this order:\n- Knit Half Zip Cotton Sweater: 287 units available\nOnly the quantities on this order reserve stock; no other reservations are applied."
+        },
+        {
+          "title": "Payment policy",
+          "text": "Payment policy. The campaign cutoff is 12/25. A payment card is valid for this campaign only if its expiration is 12/25 or later (for example, 12/25 and 01/26 are valid; 11/24 and 12/24 are expired). If the card expiration is before 12/25, the order is invalid and must be rejected. The payment reviewer returns exactly 'pass' for a valid card and exactly 'fail' for an expired card. Do not infer validity from the card number. Cite P1 for the card expiration and P3 for this rule."
+        },
+        {
+          "title": "Fulfillment policy",
+          "text": "Fulfillment policy. An order may be released only when every requested item's quantity is less than or equal to the available stock shown in P2. No partial fulfillment, substitutions, backorders, or split shipments are allowed in this campaign. If any item's requested quantity exceeds its available stock, the order must be rejected. The inventory reviewer returns exactly 'sufficient' when every item fits and exactly 'insufficient' otherwise. Cite P2 for stock and P4 for this rule."
+        },
+        {
+          "title": "Risk policy",
+          "text": "Risk policy. An order is high_value when its order total is strictly greater than $10,000.00; otherwise it is standard. High value is a review flag only; it is not by itself a reason to reject. An order is rejected only for an expired payment card (P3) or insufficient stock (P4), unless a human approver rejects it at the release gate. The risk reviewer returns exactly 'standard' or exactly 'high_value'. Cite P1 for the order total and P5 for this rule."
+        },
+        {
+          "title": "Approval policy",
+          "text": "Approval policy. Every release recommendation in this campaign is routed to a human approver. The approver may approve the order for release or reject it. If the approver does not respond before the durable approval deadline, the order expires and is not released. Agents must not claim that an order has been released or fulfilled before human approval. The release writer returns exactly 'approve' or exactly 'reject' as the release recommendation; the workflow then waits for the human decision or the expiry timer. Cite P6 when explaining the human gate."
+        }
+      ],
+      "gold_decision": "approve",
+      "expected_outcome": "completed",
+      "human_decision": "approved",
+      "payment_expected": "pass",
+      "inventory_expected": "sufficient",
+      "risk_expected": "standard",
+      "total_usd": "180.00",
+      "reason": "all checks pass; human approved",
+      "source_note": "synthetic valid low-priority order"
+    }
+  ]
+}
