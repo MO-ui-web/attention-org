@@ -123,34 +123,68 @@ def check_policy_preflight() -> list[str]:
     from attention_org.plan import load_policy
 
     errors: list[str] = []
-    try:
-        left = asdict(load_policy(ROOT / "plans" / "policy_order_temporal_only_v2.json"))
-        right = asdict(load_policy(ROOT / "plans" / "policy_order_homeostatic_v2.json"))
-    except Exception as exc:  # noqa: BLE001
-        return [f"could not load order policies: {exc}"]
-    for key in sorted(left):
-        if key == "controller_mode":
+    pairs = [
+        (
+            "background",
+            ROOT / "plans" / "policy_background_temporal_only_v3.json",
+            ROOT / "plans" / "policy_background_homeostatic_v3.json",
+        ),
+        (
+            "order",
+            ROOT / "plans" / "policy_order_temporal_only_v2.json",
+            ROOT / "plans" / "policy_order_homeostatic_v2.json",
+        ),
+    ]
+    for name, left_path, right_path in pairs:
+        try:
+            left = asdict(load_policy(left_path))
+            right = asdict(load_policy(right_path))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"could not load {name} policies: {exc}")
             continue
-        if left[key] != right[key]:
-            errors.append(
-                f"policies differ outside controller_mode at {key}: {left[key]!r} vs {right[key]!r}"
-            )
+        for key in sorted(left):
+            if key == "controller_mode":
+                continue
+            if left[key] != right[key]:
+                errors.append(
+                    f"{name} policies differ outside controller_mode at {key}: "
+                    f"{left[key]!r} vs {right[key]!r}"
+                )
     return errors
 
 
 def check_scenario_provenance() -> list[str]:
     errors: list[str] = []
-    path = ROOT / "data" / "order_campaign_8.json"
-    if not path.exists():
-        return [f"missing scenario data: {path.relative_to(ROOT)}"]
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if len(payload.get("orders", [])) != 8:
-        errors.append("order scenario must contain exactly 8 orders")
-    if payload.get("timeout_order_id") != "ORD-1003":
-        errors.append("order scenario timeout order should be ORD-1003")
-    adapted = payload.get("adapted_from") or {}
-    if not adapted.get("repo") or not adapted.get("synthetic"):
-        errors.append("order scenario must record official-demo provenance and synthetic adaptation")
+    background_path = ROOT / "data" / "background_check_campaign_8.json"
+    if not background_path.exists():
+        errors.append(
+            f"missing scenario data: {background_path.relative_to(ROOT)}"
+        )
+    else:
+        payload = json.loads(background_path.read_text(encoding="utf-8"))
+        if len(payload.get("candidates", [])) != 8:
+            errors.append("background scenario must contain exactly 8 candidates")
+        adapted = payload.get("adapted_from") or {}
+        if not adapted.get("repo") or not adapted.get("synthetic"):
+            errors.append(
+                "background scenario must record official-reference provenance and synthetic adaptation"
+            )
+        if adapted.get("license") != "Apache-2.0":
+            errors.append("background scenario must record the Apache-2.0 reference license")
+    order_path = ROOT / "data" / "order_campaign_8.json"
+    if not order_path.exists():
+        errors.append(f"missing scenario data: {order_path.relative_to(ROOT)}")
+    else:
+        payload = json.loads(order_path.read_text(encoding="utf-8"))
+        if len(payload.get("orders", [])) != 8:
+            errors.append("order scenario must contain exactly 8 orders")
+        if payload.get("timeout_order_id") != "ORD-1003":
+            errors.append("order scenario timeout order should be ORD-1003")
+        adapted = payload.get("adapted_from") or {}
+        if not adapted.get("repo") or not adapted.get("synthetic"):
+            errors.append(
+                "order scenario must record official-demo provenance and synthetic adaptation"
+            )
     return errors
 
 

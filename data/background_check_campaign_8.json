@@ -1,0 +1,452 @@
+{
+  "scenario": "background_check_campaign_v1",
+  "title": "Background check campaign (8 candidates)",
+  "adapted_from": {
+    "repo": "https://github.com/temporalio/background-checks",
+    "name": "Background Check reference application",
+    "license": "Apache-2.0",
+    "workflow": "Candidate acceptance (Signal + durable timeout) -> SSN trace -> federal criminal -> state criminal / motor vehicle / employment verification (full tier) -> adjudication/report",
+    "synthetic": true,
+    "note": "Workflow structure adapted from Temporal's official Background Check reference application; campaign records, policy text, gold labels and human script are original synthetic data. No Go source code is copied."
+  },
+  "campaign_date": "2026-12-20",
+  "consent_timeout_seconds": 8.0,
+  "approval_timeout_seconds": 8.0,
+  "final_step_id": "adjudication",
+  "consent_step_id": "consent_packet",
+  "rules": {
+    "consent": "consent is required before any search runs; approved consent continues, while a declined or unanswered consent is not processed further (no searches, no adjudication)",
+    "packages": {
+      "standard": "federal criminal search only",
+      "full": "federal criminal search + state criminal search + motor vehicle search + employment verification"
+    },
+    "search_order": "SSN trace -> federal criminal -> state criminal / motor vehicle / employment verification (full tier only) -> adjudication",
+    "ssn": "an invalid SSN trace short-circuits all searches and makes the adjudication recommendation not_eligible",
+    "eligibility": "eligible iff the SSN is valid AND the federal record is clean AND (for full packages) the state record is clean AND the motor vehicle record is clear AND employment is verified; otherwise not_eligible",
+    "human_approval": "every adjudication recommendation is routed to a hiring manager; approved => completed, rejected => rejected, no response before the approval deadline => expired; an unanswered approval is never auto-approved",
+    "timeouts": "consent_timeout_seconds = approval_timeout_seconds = 8.0s for evaluation; adapted from the official 7-day candidate acceptance window",
+    "human_script": "consent: 1001, 1002, 1003, 1004, 1005, 1008 approved; 1006 rejected; 1007 no response (expires at consent timeout). final: 1001, 1002 approved; 1003, 1004, 1008 rejected; 1005 no response (expires at approval timeout).",
+    "expected_outcomes": {
+      "completed": "consent approved + final approved (CAND-1001, CAND-1002)",
+      "rejected": "consent rejected (CAND-1006) or adjudication not_eligible + human rejected (CAND-1003, CAND-1004, CAND-1008)",
+      "expired": "no consent response before the consent deadline (CAND-1007) or no final response before the approval deadline (CAND-1005)"
+    },
+    "expected_totals": {
+      "outcomes": {
+        "completed": 2,
+        "rejected": 4,
+        "expired": 2
+      },
+      "reached_adjudication": 6,
+      "reached_adjudication_work_ids": [
+        "CAND-1001",
+        "CAND-1002",
+        "CAND-1003",
+        "CAND-1004",
+        "CAND-1005",
+        "CAND-1008"
+      ],
+      "recommendations": {
+        "eligible": 3,
+        "not_eligible": 3,
+        "not_reached": 2
+      },
+      "recommendation_work_ids": {
+        "eligible": [
+          "CAND-1001",
+          "CAND-1002",
+          "CAND-1005"
+        ],
+        "not_eligible": [
+          "CAND-1003",
+          "CAND-1004",
+          "CAND-1008"
+        ],
+        "not_reached": [
+          "CAND-1006",
+          "CAND-1007"
+        ]
+      },
+      "human_signals": {
+        "consent": 7,
+        "final": 5,
+        "total": 12
+      },
+      "optional_expiries": 2,
+      "expiry_work_ids": {
+        "consent": "CAND-1007",
+        "final": "CAND-1005"
+      },
+      "outcome_work_ids": {
+        "completed": [
+          "CAND-1001",
+          "CAND-1002"
+        ],
+        "rejected": [
+          "CAND-1003",
+          "CAND-1004",
+          "CAND-1006",
+          "CAND-1008"
+        ],
+        "expired": [
+          "CAND-1005",
+          "CAND-1007"
+        ]
+      }
+    }
+  },
+  "candidates": [
+    {
+      "work_id": "CAND-1001",
+      "priority": 2,
+      "value": 0.4,
+      "tier": "standard",
+      "question": "Complete the background check for candidate CAND-1001 under the campaign policy.",
+      "paragraphs": [
+        {
+          "title": "Candidate and HR request",
+          "text": "Candidate ID: CAND-1001\nName: Maya Chen\nEmail: maya.chen@example.com\nRole: Senior Data Analyst\nPackage tier: standard\nEmployer on application: Northwind Logistics\nCurrent address: 1420 Alder Street, Portland, Oregon 97205\nSSN (last four): 4821"
+        },
+        {
+          "title": "SSN trace record",
+          "text": "SSN trace for Maya Chen (SSN ending 4821): valid\nKnown addresses: 1420 Alder Street, Portland, Oregon 97205\nAliases: none"
+        },
+        {
+          "title": "Federal criminal record",
+          "text": "Federal criminal search for Maya Chen: clean\nno federal convictions found in the nationwide federal criminal index."
+        },
+        {
+          "title": "State criminal record",
+          "text": "State criminal search for Maya Chen in Oregon: clean\nno state convictions found in Oregon."
+        },
+        {
+          "title": "Motor vehicle record",
+          "text": "Motor vehicle search for Maya Chen in Oregon: clear\nno moving violations, suspensions, or at-fault incidents on record."
+        },
+        {
+          "title": "Employment verification record",
+          "text": "Employment verification for Maya Chen at Northwind Logistics: verified\nconfirmed Senior Data Analyst at Northwind Logistics from March 2021 to present."
+        },
+        {
+          "title": "Background check policy",
+          "text": "Background check policy. Candidate consent is required before any search runs; a candidate who declines or does not respond is not processed further. A valid SSN is required for searches: if the SSN trace is invalid, no searches run and the candidate is not eligible. The standard package runs the federal criminal search; the full package also runs the state criminal search, the motor vehicle search, and employment verification. A candidate is eligible only when the SSN is valid, the federal record is clean, and — for full packages — the state record is clean, the motor vehicle record is clear, and employment is verified. Any record, incident, unverified employment, or invalid SSN makes the candidate not eligible. Return exactly eligible or not_eligible for the adjudication. Every recommendation is routed to a hiring manager for human approval; an unanswered approval expires and is never auto-approved."
+        }
+      ],
+      "expected_outcome": "completed",
+      "expected_final_answer": "eligible",
+      "consent_decision": "approved",
+      "final_decision": "approved",
+      "reached_adjudication": true,
+      "reason": "all required checks clean/verified; human approved",
+      "source_note": "synthetic standard-tier clean candidate; consent approved; final approved"
+    },
+    {
+      "work_id": "CAND-1002",
+      "priority": 3,
+      "value": 0.7,
+      "tier": "full",
+      "question": "Complete the background check for candidate CAND-1002 under the campaign policy.",
+      "paragraphs": [
+        {
+          "title": "Candidate and HR request",
+          "text": "Candidate ID: CAND-1002\nName: Daniel Okafor\nEmail: daniel.okafor@example.com\nRole: Backend Engineer\nPackage tier: full\nEmployer on application: Helio Health\nCurrent address: 88 Beacon Avenue, Boston, Massachusetts 02116\nSSN (last four): 7356"
+        },
+        {
+          "title": "SSN trace record",
+          "text": "SSN trace for Daniel Okafor (SSN ending 7356): valid\nKnown addresses: 88 Beacon Avenue, Boston, Massachusetts 02116\nAliases: none"
+        },
+        {
+          "title": "Federal criminal record",
+          "text": "Federal criminal search for Daniel Okafor: clean\nno federal convictions found in the nationwide federal criminal index."
+        },
+        {
+          "title": "State criminal record",
+          "text": "State criminal search for Daniel Okafor in Massachusetts: clean\nno state convictions found in Massachusetts."
+        },
+        {
+          "title": "Motor vehicle record",
+          "text": "Motor vehicle search for Daniel Okafor in Massachusetts: clear\nno moving violations, suspensions, or at-fault incidents on record."
+        },
+        {
+          "title": "Employment verification record",
+          "text": "Employment verification for Daniel Okafor at Helio Health: verified\nconfirmed Backend Engineer at Helio Health from June 2020 to present."
+        },
+        {
+          "title": "Background check policy",
+          "text": "Background check policy. Candidate consent is required before any search runs; a candidate who declines or does not respond is not processed further. A valid SSN is required for searches: if the SSN trace is invalid, no searches run and the candidate is not eligible. The standard package runs the federal criminal search; the full package also runs the state criminal search, the motor vehicle search, and employment verification. A candidate is eligible only when the SSN is valid, the federal record is clean, and — for full packages — the state record is clean, the motor vehicle record is clear, and employment is verified. Any record, incident, unverified employment, or invalid SSN makes the candidate not eligible. Return exactly eligible or not_eligible for the adjudication. Every recommendation is routed to a hiring manager for human approval; an unanswered approval expires and is never auto-approved."
+        }
+      ],
+      "expected_outcome": "completed",
+      "expected_final_answer": "eligible",
+      "consent_decision": "approved",
+      "final_decision": "approved",
+      "reached_adjudication": true,
+      "reason": "all required checks clean/verified; human approved",
+      "source_note": "synthetic full-tier clean candidate; consent approved; final approved"
+    },
+    {
+      "work_id": "CAND-1003",
+      "priority": 8,
+      "value": 0.9,
+      "tier": "full",
+      "question": "Complete the background check for candidate CAND-1003 under the campaign policy.",
+      "paragraphs": [
+        {
+          "title": "Candidate and HR request",
+          "text": "Candidate ID: CAND-1003\nName: Priya Nair\nEmail: priya.nair@example.com\nRole: Operations Manager\nPackage tier: full\nEmployer on application: Juniper Works\nCurrent address: 2140 Cedar Lane, Austin, Texas 78704\nSSN (last four): 6194"
+        },
+        {
+          "title": "SSN trace record",
+          "text": "SSN trace for Priya Nair (SSN ending 6194): valid\nKnown addresses: 2140 Cedar Lane, Austin, Texas 78704\nAliases: none"
+        },
+        {
+          "title": "Federal criminal record",
+          "text": "Federal criminal search for Priya Nair: record\none federal conviction for wire fraud (2021); sentence: 18 months probation."
+        },
+        {
+          "title": "State criminal record",
+          "text": "State criminal search for Priya Nair in Texas: clean\nno state convictions found in Texas."
+        },
+        {
+          "title": "Motor vehicle record",
+          "text": "Motor vehicle search for Priya Nair in Texas: clear\nno moving violations, suspensions, or at-fault incidents on record."
+        },
+        {
+          "title": "Employment verification record",
+          "text": "Employment verification for Priya Nair at Juniper Works: verified\nconfirmed Operations Manager at Juniper Works from January 2019 to present."
+        },
+        {
+          "title": "Background check policy",
+          "text": "Background check policy. Candidate consent is required before any search runs; a candidate who declines or does not respond is not processed further. A valid SSN is required for searches: if the SSN trace is invalid, no searches run and the candidate is not eligible. The standard package runs the federal criminal search; the full package also runs the state criminal search, the motor vehicle search, and employment verification. A candidate is eligible only when the SSN is valid, the federal record is clean, and — for full packages — the state record is clean, the motor vehicle record is clear, and employment is verified. Any record, incident, unverified employment, or invalid SSN makes the candidate not eligible. Return exactly eligible or not_eligible for the adjudication. Every recommendation is routed to a hiring manager for human approval; an unanswered approval expires and is never auto-approved."
+        }
+      ],
+      "expected_outcome": "rejected",
+      "expected_final_answer": "not_eligible",
+      "consent_decision": "approved",
+      "final_decision": "rejected",
+      "reached_adjudication": true,
+      "reason": "federal criminal record found; not eligible; human rejected",
+      "source_note": "synthetic full-tier candidate; one federal criminal record; consent approved; human rejected"
+    },
+    {
+      "work_id": "CAND-1004",
+      "priority": 7,
+      "value": 0.7,
+      "tier": "full",
+      "question": "Complete the background check for candidate CAND-1004 under the campaign policy.",
+      "paragraphs": [
+        {
+          "title": "Candidate and HR request",
+          "text": "Candidate ID: CAND-1004\nName: Lucas Meyer\nEmail: lucas.meyer@example.com\nRole: Financial Analyst\nPackage tier: full\nEmployer on application: Cascade Retail Group\nCurrent address: 507 Willow Drive, Denver, Colorado 80206\nSSN (last four): 2873"
+        },
+        {
+          "title": "SSN trace record",
+          "text": "SSN trace for Lucas Meyer (SSN ending 2873): invalid\nKnown addresses: none\nAliases: none"
+        },
+        {
+          "title": "Federal criminal record",
+          "text": "Federal criminal search for Lucas Meyer: clean\nno federal convictions found in the nationwide federal criminal index."
+        },
+        {
+          "title": "State criminal record",
+          "text": "State criminal search for Lucas Meyer in Colorado: clean\nno state convictions found in Colorado."
+        },
+        {
+          "title": "Motor vehicle record",
+          "text": "Motor vehicle search for Lucas Meyer in Colorado: clear\nno moving violations, suspensions, or at-fault incidents on record."
+        },
+        {
+          "title": "Employment verification record",
+          "text": "Employment verification for Lucas Meyer at Cascade Retail Group: verified\nconfirmed Financial Analyst at Cascade Retail Group from September 2021 to present."
+        },
+        {
+          "title": "Background check policy",
+          "text": "Background check policy. Candidate consent is required before any search runs; a candidate who declines or does not respond is not processed further. A valid SSN is required for searches: if the SSN trace is invalid, no searches run and the candidate is not eligible. The standard package runs the federal criminal search; the full package also runs the state criminal search, the motor vehicle search, and employment verification. A candidate is eligible only when the SSN is valid, the federal record is clean, and — for full packages — the state record is clean, the motor vehicle record is clear, and employment is verified. Any record, incident, unverified employment, or invalid SSN makes the candidate not eligible. Return exactly eligible or not_eligible for the adjudication. Every recommendation is routed to a hiring manager for human approval; an unanswered approval expires and is never auto-approved."
+        }
+      ],
+      "expected_outcome": "rejected",
+      "expected_final_answer": "not_eligible",
+      "consent_decision": "approved",
+      "final_decision": "rejected",
+      "reached_adjudication": true,
+      "reason": "invalid SSN trace short-circuits all searches; not eligible; human rejected",
+      "source_note": "synthetic full-tier candidate; invalid SSN trace short-circuits searches (records exist but are not searched); consent approved; human rejected"
+    },
+    {
+      "work_id": "CAND-1005",
+      "priority": 5,
+      "value": 0.8,
+      "tier": "full",
+      "question": "Complete the background check for candidate CAND-1005 under the campaign policy.",
+      "paragraphs": [
+        {
+          "title": "Candidate and HR request",
+          "text": "Candidate ID: CAND-1005\nName: Sofia Ramirez\nEmail: sofia.ramirez@example.com\nRole: Product Designer\nPackage tier: full\nEmployer on application: Brightline Media\nCurrent address: 930 Harbor Road, Seattle, Washington 98104\nSSN (last four): 5408"
+        },
+        {
+          "title": "SSN trace record",
+          "text": "SSN trace for Sofia Ramirez (SSN ending 5408): valid\nKnown addresses: 930 Harbor Road, Seattle, Washington 98104\nAliases: none"
+        },
+        {
+          "title": "Federal criminal record",
+          "text": "Federal criminal search for Sofia Ramirez: clean\nno federal convictions found in the nationwide federal criminal index."
+        },
+        {
+          "title": "State criminal record",
+          "text": "State criminal search for Sofia Ramirez in Washington: clean\nno state convictions found in Washington."
+        },
+        {
+          "title": "Motor vehicle record",
+          "text": "Motor vehicle search for Sofia Ramirez in Washington: clear\nno moving violations, suspensions, or at-fault incidents on record."
+        },
+        {
+          "title": "Employment verification record",
+          "text": "Employment verification for Sofia Ramirez at Brightline Media: verified\nconfirmed Product Designer at Brightline Media from April 2022 to present."
+        },
+        {
+          "title": "Background check policy",
+          "text": "Background check policy. Candidate consent is required before any search runs; a candidate who declines or does not respond is not processed further. A valid SSN is required for searches: if the SSN trace is invalid, no searches run and the candidate is not eligible. The standard package runs the federal criminal search; the full package also runs the state criminal search, the motor vehicle search, and employment verification. A candidate is eligible only when the SSN is valid, the federal record is clean, and — for full packages — the state record is clean, the motor vehicle record is clear, and employment is verified. Any record, incident, unverified employment, or invalid SSN makes the candidate not eligible. Return exactly eligible or not_eligible for the adjudication. Every recommendation is routed to a hiring manager for human approval; an unanswered approval expires and is never auto-approved."
+        }
+      ],
+      "expected_outcome": "expired",
+      "expected_final_answer": "eligible",
+      "consent_decision": "approved",
+      "final_decision": "none",
+      "reached_adjudication": true,
+      "reason": "all required checks clean/verified; no human response before the approval deadline; expired",
+      "source_note": "synthetic full-tier clean candidate; consent approved; final approval expires with no human response"
+    },
+    {
+      "work_id": "CAND-1006",
+      "priority": 4,
+      "value": 0.5,
+      "tier": "standard",
+      "question": "Complete the background check for candidate CAND-1006 under the campaign policy.",
+      "paragraphs": [
+        {
+          "title": "Candidate and HR request",
+          "text": "Candidate ID: CAND-1006\nName: Ethan Brooks\nEmail: ethan.brooks@example.com\nRole: Warehouse Supervisor\nPackage tier: standard\nEmployer on application: Summit Field Services\nCurrent address: 1180 Maple Court, Columbus, Ohio 43215\nSSN (last four): 8062"
+        },
+        {
+          "title": "SSN trace record",
+          "text": "SSN trace for Ethan Brooks (SSN ending 8062): valid\nKnown addresses: 1180 Maple Court, Columbus, Ohio 43215\nAliases: none"
+        },
+        {
+          "title": "Federal criminal record",
+          "text": "Federal criminal search for Ethan Brooks: clean\nno federal convictions found in the nationwide federal criminal index."
+        },
+        {
+          "title": "State criminal record",
+          "text": "State criminal search for Ethan Brooks in Ohio: clean\nno state convictions found in Ohio."
+        },
+        {
+          "title": "Motor vehicle record",
+          "text": "Motor vehicle search for Ethan Brooks in Ohio: clear\nno moving violations, suspensions, or at-fault incidents on record."
+        },
+        {
+          "title": "Employment verification record",
+          "text": "Employment verification for Ethan Brooks at Summit Field Services: verified\nconfirmed Warehouse Supervisor at Summit Field Services from July 2018 to present."
+        },
+        {
+          "title": "Background check policy",
+          "text": "Background check policy. Candidate consent is required before any search runs; a candidate who declines or does not respond is not processed further. A valid SSN is required for searches: if the SSN trace is invalid, no searches run and the candidate is not eligible. The standard package runs the federal criminal search; the full package also runs the state criminal search, the motor vehicle search, and employment verification. A candidate is eligible only when the SSN is valid, the federal record is clean, and — for full packages — the state record is clean, the motor vehicle record is clear, and employment is verified. Any record, incident, unverified employment, or invalid SSN makes the candidate not eligible. Return exactly eligible or not_eligible for the adjudication. Every recommendation is routed to a hiring manager for human approval; an unanswered approval expires and is never auto-approved."
+        }
+      ],
+      "expected_outcome": "rejected",
+      "expected_final_answer": null,
+      "consent_decision": "rejected",
+      "final_decision": "not_reached",
+      "reached_adjudication": false,
+      "reason": "candidate declined consent; not processed further",
+      "source_note": "synthetic standard-tier clean candidate; candidate declines consent; not processed further"
+    },
+    {
+      "work_id": "CAND-1007",
+      "priority": 6,
+      "value": 0.3,
+      "tier": "full",
+      "question": "Complete the background check for candidate CAND-1007 under the campaign policy.",
+      "paragraphs": [
+        {
+          "title": "Candidate and HR request",
+          "text": "Candidate ID: CAND-1007\nName: Hannah Kim\nEmail: hannah.kim@example.com\nRole: Staff Accountant\nPackage tier: full\nEmployer on application: Orchard Foods\nCurrent address: 742 Birch Boulevard, Minneapolis, Minnesota 55403\nSSN (last four): 3649"
+        },
+        {
+          "title": "SSN trace record",
+          "text": "SSN trace for Hannah Kim (SSN ending 3649): valid\nKnown addresses: 742 Birch Boulevard, Minneapolis, Minnesota 55403\nAliases: none"
+        },
+        {
+          "title": "Federal criminal record",
+          "text": "Federal criminal search for Hannah Kim: clean\nno federal convictions found in the nationwide federal criminal index."
+        },
+        {
+          "title": "State criminal record",
+          "text": "State criminal search for Hannah Kim in Minnesota: clean\nno state convictions found in Minnesota."
+        },
+        {
+          "title": "Motor vehicle record",
+          "text": "Motor vehicle search for Hannah Kim in Minnesota: clear\nno moving violations, suspensions, or at-fault incidents on record."
+        },
+        {
+          "title": "Employment verification record",
+          "text": "Employment verification for Hannah Kim at Orchard Foods: verified\nconfirmed Staff Accountant at Orchard Foods from February 2020 to present."
+        },
+        {
+          "title": "Background check policy",
+          "text": "Background check policy. Candidate consent is required before any search runs; a candidate who declines or does not respond is not processed further. A valid SSN is required for searches: if the SSN trace is invalid, no searches run and the candidate is not eligible. The standard package runs the federal criminal search; the full package also runs the state criminal search, the motor vehicle search, and employment verification. A candidate is eligible only when the SSN is valid, the federal record is clean, and — for full packages — the state record is clean, the motor vehicle record is clear, and employment is verified. Any record, incident, unverified employment, or invalid SSN makes the candidate not eligible. Return exactly eligible or not_eligible for the adjudication. Every recommendation is routed to a hiring manager for human approval; an unanswered approval expires and is never auto-approved."
+        }
+      ],
+      "expected_outcome": "expired",
+      "expected_final_answer": null,
+      "consent_decision": "none",
+      "final_decision": "not_reached",
+      "reached_adjudication": false,
+      "reason": "no consent response before the consent deadline; expired without processing",
+      "source_note": "synthetic full-tier clean candidate; no consent response; consent expires before any search"
+    },
+    {
+      "work_id": "CAND-1008",
+      "priority": 9,
+      "value": 0.8,
+      "tier": "full",
+      "question": "Complete the background check for candidate CAND-1008 under the campaign policy.",
+      "paragraphs": [
+        {
+          "title": "Candidate and HR request",
+          "text": "Candidate ID: CAND-1008\nName: Marcus Reed\nEmail: marcus.reed@example.com\nRole: Customer Success Lead\nPackage tier: full\nEmployer on application: Harborlight Financial\nCurrent address: 360 Spruce Street, Charlotte, North Carolina 28202\nSSN (last four): 9517"
+        },
+        {
+          "title": "SSN trace record",
+          "text": "SSN trace for Marcus Reed (SSN ending 9517): valid\nKnown addresses: 360 Spruce Street, Charlotte, North Carolina 28202\nAliases: none"
+        },
+        {
+          "title": "Federal criminal record",
+          "text": "Federal criminal search for Marcus Reed: clean\nno federal convictions found in the nationwide federal criminal index."
+        },
+        {
+          "title": "State criminal record",
+          "text": "State criminal search for Marcus Reed in North Carolina: clean\nno state convictions found in North Carolina."
+        },
+        {
+          "title": "Motor vehicle record",
+          "text": "Motor vehicle search for Marcus Reed in North Carolina: clear\nno moving violations, suspensions, or at-fault incidents on record."
+        },
+        {
+          "title": "Employment verification record",
+          "text": "Employment verification for Marcus Reed at Harborlight Financial: unverified\ncould not confirm Customer Success Lead at Harborlight Financial for October 2021 to present; no response from the employer."
+        },
+        {
+          "title": "Background check policy",
+          "text": "Background check policy. Candidate consent is required before any search runs; a candidate who declines or does not respond is not processed further. A valid SSN is required for searches: if the SSN trace is invalid, no searches run and the candidate is not eligible. The standard package runs the federal criminal search; the full package also runs the state criminal search, the motor vehicle search, and employment verification. A candidate is eligible only when the SSN is valid, the federal record is clean, and — for full packages — the state record is clean, the motor vehicle record is clear, and employment is verified. Any record, incident, unverified employment, or invalid SSN makes the candidate not eligible. Return exactly eligible or not_eligible for the adjudication. Every recommendation is routed to a hiring manager for human approval; an unanswered approval expires and is never auto-approved."
+        }
+      ],
+      "expected_outcome": "rejected",
+      "expected_final_answer": "not_eligible",
+      "consent_decision": "approved",
+      "final_decision": "rejected",
+      "reached_adjudication": true,
+      "reason": "employment verification unverified; not eligible; human rejected",
+      "source_note": "synthetic full-tier candidate; employment verification unverified; consent approved; human rejected"
+    }
+  ]
+}

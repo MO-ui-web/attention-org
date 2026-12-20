@@ -10,3 +10,7 @@ data/*.parquet
 runs/
 benchmark_refs/
 *.log
+
+# Recovery demo scratch directories
+attention-org-approval-recovery-*/
+attention-org-crash-replay-*/

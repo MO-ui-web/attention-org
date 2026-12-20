@@ -6,7 +6,8 @@ AttentionOrg is a local orchestration and research system that combines Temporal
 
 | Version | Status |
 |---|---|
-| `v1.x` (current `main`) | Supported with security fixes |
+| `v3.x` (current `main`) | Supported with security fixes |
+| `v2.x`, `v1.x` | Historical releases; upgrade to the current line |
 | Older snapshots or unversioned local copies | Not supported |
 
 Please include the version or commit SHA, the affected component, and whether the issue also affects a released package.
@@ -64,8 +65,8 @@ AttentionOrg is designed for **local, trusted-operator** use by default. Before 
 
 ### Untrusted inputs and model output
 
-- Treat work orders, source documents, prompts, and LLM outputs as untrusted data. AttentionOrg enforces output structure, evidence grounding, deterministic order postconditions, allowed-answer tokens, confidence thresholds, and approval context, but these are **not** a complete prompt-injection or data-exfiltration defense.
-- Apply least privilege to any external tools, network access, or downstream systems connected to a deployment. The order campaign intentionally has no real payment, inventory, or fulfillment side effects: a "release" is a model recommendation plus a human Signal.
+- Treat work orders, source documents, prompts, and LLM outputs as untrusted data. AttentionOrg enforces output structure, evidence grounding, deterministic campaign postconditions, allowed-answer tokens, confidence thresholds, and approval context, but these are **not** a complete prompt-injection or data-exfiltration defense.
+- Apply least privilege to any external tools, network access, or downstream systems connected to a deployment. The Background Check campaign intentionally has no real background check, credit, criminal, employment, or hiring side effects: an "adjudication" is a model recommendation plus human Signals. Candidate records are synthetic; do not replace them with real personal data without a lawful basis and appropriate controls.
 - Do not connect a production deployment to payment, inventory, or fulfillment systems without an independent authorization policy, idempotency, reconciliation, and audit controls.
 - Prompt content may contain business data; avoid putting secrets, credentials, or unnecessary personal data into prompts or work orders.
 

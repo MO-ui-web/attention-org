@@ -55,6 +55,17 @@ _MOCK_UNGROUNDED_COUNTS: dict[str, int] = {}
 _MOCK_TRUNCATED_COUNTS: dict[str, int] = {}
 _MOCK_ATTEMPT_LOCK = threading.Lock()
 
+_BACKGROUND_STEP_IDS = {
+    "intake",
+    "consent_packet",
+    "ssn_trace",
+    "federal_criminal",
+    "state_criminal",
+    "motor_vehicle",
+    "employment_verification",
+    "adjudication",
+}
+
 _ORDER_STEP_IDS = {
     "intake",
     "payment_check",
@@ -169,8 +180,82 @@ def _mock_answer_for_step(step_id: str, prompt: str, work_id: str) -> str | None
         match = re.search(r"answer:\s*(approve|reject)\b", prompt)
         if match:
             return match.group(1)
-    if step_id == "intake":
+    if step_id == "consent_packet":
         return None
+    if step_id == "intake":
+        tier = re.search(r"Package tier:\s*(standard|full)\b", prompt)
+        if tier:
+            return tier.group(1)
+        return None
+    background_patterns = {
+        "ssn_trace": r"SSN trace for [^\n]*?\):\s*(valid|invalid)\b",
+        "federal_criminal": r"Federal criminal search for [^\n]*?:\s*(clean|record)\b",
+        "state_criminal": (
+            r"State criminal search for [^\n]*? in [^\n]*?:\s*(clean|record)\b"
+        ),
+        "motor_vehicle": (
+            r"Motor vehicle search for [^\n]*? in [^\n]*?:\s*(clear|incident)\b"
+        ),
+        "employment_verification": (
+            r"Employment verification for [^\n]*? at [^\n]*?:\s*(verified|unverified)\b"
+        ),
+    }
+    if step_id in background_patterns:
+        match = re.search(background_patterns[step_id], prompt)
+        if match:
+            return match.group(1)
+    if step_id == "adjudication":
+        # Answers come either from rendered handoff blocks or from the mock
+        # compressor's preserved_answers marker (compressed upstream replaces
+        # the blocks). Instruction examples such as "federal_criminal answer:
+        # clean" must not leak into this parse.
+        marker = re.search(r"preserved_answers:\s*([^\n]+)", prompt)
+        handoff_answers: dict[str, str] = {}
+        if marker:
+            values = [v.strip() for v in marker.group(1).split("|") if v.strip()]
+            order = [
+                "intake",
+                "ssn_trace",
+                "federal_criminal",
+                "state_criminal",
+                "motor_vehicle",
+                "employment_verification",
+            ]
+            handoff_answers = dict(zip(order, values))
+        else:
+            for dep in (
+                "intake",
+                "ssn_trace",
+                "federal_criminal",
+                "state_criminal",
+                "motor_vehicle",
+                "employment_verification",
+            ):
+                block = re.search(
+                    rf"\[handoff from step {dep}\]\n(.*?)(?=\n\[handoff from step |\n\nOUTPUT CONTRACT|\Z)",
+                    prompt,
+                    re.S,
+                )
+                if block:
+                    answer_match = re.search(r"^answer:\s*(\S+)", block.group(1), re.M)
+                    if answer_match:
+                        handoff_answers[dep] = answer_match.group(1)
+        tier = handoff_answers.get("intake")
+        ssn = handoff_answers.get("ssn_trace")
+        federal = handoff_answers.get("federal_criminal")
+        state = handoff_answers.get("state_criminal")
+        motor = handoff_answers.get("motor_vehicle")
+        employment = handoff_answers.get("employment_verification")
+        if ssn == "invalid":
+            return "not_eligible"
+        if federal == "record":
+            return "not_eligible"
+        if tier == "full" and (
+            state == "record" or motor == "incident" or employment == "unverified"
+        ):
+            return "not_eligible"
+        if ssn == "valid" and federal == "clean":
+            return "eligible"
     return f"mock-answer:{work_id}"
 
 
@@ -263,7 +348,12 @@ class MockProvider:
         if ungrounded:
             evidence = _mock_ungrounded_evidence()
         open_questions = _mock_open_questions(request.step_id)
-        confidence = 0.85 if request.step_id in _ORDER_STEP_IDS else 0.5
+        confidence = (
+            0.85
+            if request.step_id in _ORDER_STEP_IDS
+            or request.step_id in _BACKGROUND_STEP_IDS
+            else 0.5
+        )
         confidence_step = os.environ.get("MOCK_CONFIDENCE_STEP", "").strip()
         if confidence_step and request.step_id == confidence_step:
             confidence = _env_float("MOCK_CONFIDENCE", confidence)
@@ -310,9 +400,11 @@ class MockProvider:
                 + " | source: "
                 + evidence_match.group("source").strip()
             )
+        answers = re.findall(r"^answer:\s*([^\s\n]+)\s*$", request.user_prompt, re.M)
+        preserved_answers = "|".join(answers)
         compressed = (
             f"mock compressed upstream for {request.step_id} in {request.work_id}; "
-            f"preserved key evidence:{preserved}"
+            f"preserved key evidence:{preserved}; preserved_answers: {preserved_answers}"
         )
         text = json.dumps(
             {"compressed_context": compressed},

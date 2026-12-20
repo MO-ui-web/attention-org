@@ -13,7 +13,7 @@ from pathlib import Path
 
 from temporalio.client import Client
 
-from .data import load_order_campaign, load_work_orders
+from .data import load_background_campaign, load_order_campaign, load_work_orders
 from .models import AttentionOrgInput, WorkOrder
 from .plan import load_plan, load_policy
 from .workflows import AttentionOrgWorkflow
@@ -30,7 +30,9 @@ def _load_orders(path: str, limit: int | None) -> list[WorkOrder]:
     """Load either the default order campaign or the legacy QA fixture."""
 
     raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    if isinstance(raw, dict) and "orders" in raw:
+    if isinstance(raw, dict) and "candidates" in raw:
+        orders = load_background_campaign(path)[0]
+    elif isinstance(raw, dict) and "orders" in raw:
         orders = load_order_campaign(path)[0]
     else:
         orders = load_work_orders(path)
@@ -47,9 +49,9 @@ async def main() -> None:
     parser.add_argument("--workflow-id", default=None)
     parser.add_argument("--server", default=os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
     parser.add_argument("--task-queue", default=os.environ.get("TASK_QUEUE", "attention-org-v1"))
-    parser.add_argument("--plan", default=str(ROOT / "plans" / "order_release_org_v2.json"))
-    parser.add_argument("--policy", default=str(ROOT / "plans" / "policy_order_homeostatic_v2.json"))
-    parser.add_argument("--data", default=str(ROOT / "data" / "order_campaign_8.json"))
+    parser.add_argument("--plan", default=str(ROOT / "plans" / "background_check_org_v3.json"))
+    parser.add_argument("--policy", default=str(ROOT / "plans" / "policy_background_homeostatic_v3.json"))
+    parser.add_argument("--data", default=str(ROOT / "data" / "background_check_campaign_8.json"))
     parser.add_argument("--artifact-root", default=str(ROOT / "runs"))
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--provider", default=None, help="override policy.provider (mock/deepseek)")

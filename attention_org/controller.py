@@ -295,20 +295,29 @@ def effective_concurrency_limit(
 
 
 def compression_is_worthwhile(
-    *, upstream_tokens: int, attention_budget_tokens: int
+    *,
+    upstream_tokens: int,
+    attention_budget_tokens: int,
+    min_upstream_tokens: int = 250,
+    min_upstream_fraction: float = 0.15,
 ) -> bool:
     """Only spend a compression call when the upstream text is big enough.
 
     A tiny handoff can become larger after an LLM "compression" call. Require
     meaningful upstream mass before triggering the actuator.
+
+    Defaults keep the v2 behaviour (15% of budget, 250-token floor). A task
+    whose handoffs are compact structured cards can lower the floor in its
+    policy (v3 Background Check uses 120 tokens / 6%) so the actuator can still
+    operate on a medium-sized adjudication handoff.
     """
 
     if attention_budget_tokens <= 0 or upstream_tokens <= 0:
         return False
-    # v2: 15% of budget instead of 20% so a supervisor with medium-sized
-    # reviewer handoffs still gets compressed; 250-token floor still protects
-    # against compressing tiny handoffs.
-    return upstream_tokens >= max(250, int(attention_budget_tokens * 0.15))
+    threshold = max(
+        int(min_upstream_tokens), int(attention_budget_tokens * min_upstream_fraction)
+    )
+    return upstream_tokens >= max(1, threshold)
 
 
 def compression_saved_enough(

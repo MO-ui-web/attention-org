@@ -706,12 +706,18 @@ class AttentionOrgWorkflow:
         upstream: dict[str, StepOutput] = {}
         for dep_id in spec.depends_on:
             dep = task.steps[dep_id]
+            if dep.status == "skipped" and dep.output is None:
+                # Conditional branch not taken: the dependency is satisfied but
+                # contributes no handoff to this step's prompt.
+                continue
             if dep.output is None:
                 raise ValueError(f"step {spec.id} is ready before dependency {dep_id}")
             upstream[dep_id] = dep.output
         budget = self._budget_for_step(spec)
         prompt_spec = replace(
-            spec, upstream_fields=self._effective_upstream_fields(step)
+            spec,
+            depends_on=[dep_id for dep_id in spec.depends_on if dep_id in upstream],
+            upstream_fields=self._effective_upstream_fields(step),
         )
         bundle = build_agent_prompt(
             plan=self._plan,  # type: ignore[arg-type]
@@ -867,6 +873,8 @@ class AttentionOrgWorkflow:
         upstream: dict[str, StepOutput] = {}
         for dep_id in spec.depends_on:
             dep = task.steps[dep_id]
+            if dep.status == "skipped" and dep.output is None:
+                continue
             if dep.output is None:
                 raise ValueError(
                     f"cannot compress for {spec.id}: dependency {dep_id} has no output"
@@ -878,7 +886,9 @@ class AttentionOrgWorkflow:
             min(int(step.upstream_tokens * 0.5), int(budget * 0.35), 500),
         )
         prompt_spec = replace(
-            spec, upstream_fields=self._effective_upstream_fields(step)
+            spec,
+            depends_on=[dep_id for dep_id in spec.depends_on if dep_id in upstream],
+            upstream_fields=self._effective_upstream_fields(step),
         )
         bundle = build_compression_prompt(
             step=prompt_spec,
@@ -906,6 +916,8 @@ class AttentionOrgWorkflow:
             and compression_is_worthwhile(
                 upstream_tokens=step.upstream_tokens,
                 attention_budget_tokens=step.attention_budget_tokens,
+                min_upstream_tokens=self._policy.compression_min_upstream_tokens,
+                min_upstream_fraction=self._policy.compression_min_upstream_fraction,
             )
         )
 
@@ -1906,6 +1918,29 @@ class AttentionOrgWorkflow:
         )
         step.compression_attempts += 1
         step.last_validation_error = None
+        # Keep an exact, deterministic answer reference block after the lossy
+        # summary. Downstream evidence can then cite `<step_id> answer: <value>`
+        # with `source=<step_id>`, which the strict grounder accepts even though
+        # the free-text handoff blocks were replaced by a summary.
+        anchors: list[str] = []
+        if "answer" in spec.upstream_fields:
+            for dep_id in spec.depends_on:
+                dep = task.steps.get(dep_id)
+                if dep is not None and dep.output is not None and dep.output.answer is not None:
+                    anchor = f"{dep_id} answer: {dep.output.answer}"
+                    # The compressor is required to preserve these references;
+                    # append only the ones it dropped, so we do not pay for a
+                    # duplicate answer block and compression stays worthwhile.
+                    if anchor not in compressed:
+                        anchors.append(anchor)
+        if anchors:
+            compressed = (
+                compressed.rstrip()
+                + "\n\nANSWER REFERENCES (verbatim; for each, set source=<step id> and "
+                + "quote=<reference>, e.g. source 'federal_criminal', quote "
+                + "'federal_criminal answer: clean'):\n"
+                + "\n".join(f"- {anchor}" for anchor in anchors)
+            )
         step.compressed_text = compressed
         step.status = "ready"
         step.lease_id = None
@@ -1976,6 +2011,18 @@ class AttentionOrgWorkflow:
                     "includes the compression call and may be positive"
                 ),
             },
+        )
+
+    def _needs_approval(self, spec: StepSpec) -> bool:
+        """A step waits for a human if it is a mid-workflow gate or a gated final."""
+
+        assert self._plan is not None and self._policy is not None
+        return bool(
+            spec.requires_approval
+            or (
+                spec.id == self._plan.final_step_id
+                and self._policy.require_human_approval
+            )
         )
 
     def _finish_inference(
@@ -2120,7 +2167,7 @@ class AttentionOrgWorkflow:
             )
             return
 
-        if spec.id == self._plan.final_step_id and self._policy.require_human_approval:  # type: ignore[union-attr]
+        if self._needs_approval(spec):
             step.status = "awaiting_approval"
             step.finished_at = now
             step.lease_id = None
@@ -2245,13 +2292,76 @@ class AttentionOrgWorkflow:
     # ------------------------------------------------------------------
     # Task/step transitions
     # ------------------------------------------------------------------
+    def _deps_ready(self, task: _TaskState, spec: StepSpec) -> bool:
+        """Dependencies are satisfied by completed or condition-skipped steps."""
+
+        return all(
+            task.steps[dep].status in {"done", "skipped"} for dep in spec.depends_on
+        )
+
+    def _condition_holds(self, task: _TaskState, spec: StepSpec) -> bool:
+        """Evaluate deterministic run_if conditions against ancestor answers."""
+
+        for condition in spec.run_if:
+            ref = condition["step"]
+            dep = task.steps.get(ref)
+            if dep is None or dep.status != "done" or dep.output is None:
+                return False
+            answer = dep.output.answer
+            allowed = {value.casefold() for value in condition["answer_in"]}
+            if answer is None or answer.casefold() not in allowed:
+                return False
+        return True
+
+    def _skip_step(
+        self,
+        task: _TaskState,
+        step: _StepState,
+        spec: StepSpec,
+        now: float,
+    ) -> None:
+        step.status = "skipped"
+        step.finished_at = now
+        step.lease_id = None
+        self._record(
+            "step_skipped",
+            "system",
+            "attention-org",
+            work_id=task.work_order.work_id,
+            step_id=step.step_id,
+            data={
+                "reason": "run_if_false",
+                "run_if": spec.run_if,
+                "answers": {
+                    condition["step"]: (
+                        task.steps[condition["step"]].output.answer
+                        if task.steps[condition["step"]].output is not None
+                        else None
+                    )
+                    for condition in spec.run_if
+                },
+            },
+        )
+        self._bump()
+
     def _activate_downstream(self, task: _TaskState, now: float) -> None:
-        for spec in self._plan.steps:  # type: ignore[union-attr]
-            step = task.steps[spec.id]
-            if step.status != "pending":
-                continue
-            if all(task.steps[dep].status == "done" for dep in spec.depends_on):
+        # Skipping a conditional step can satisfy a downstream dependency, so
+        # iterate to a fixed point. Cycles are rejected at plan load.
+        changed = True
+        while changed:
+            changed = False
+            for spec in self._plan.steps:  # type: ignore[union-attr]
+                step = task.steps[spec.id]
+                if step.status != "pending":
+                    continue
+                if not self._deps_ready(task, spec):
+                    continue
+                if not self._condition_holds(task, spec):
+                    self._skip_step(task, step, spec, now)
+                    changed = True
+                    continue
                 self._make_ready(task, step, now)
+                changed = True
 
     def _complete_task(self, task: _TaskState, answer: str | None, now: float) -> None:
         if task.status in _TERMINAL_TASK_STATUSES:
@@ -2365,6 +2475,7 @@ class AttentionOrgWorkflow:
         )
         low_confidence = bool(
             output
+            and output.answer is not None
             and output.confidence
             < max(0.5, self._policy.min_answer_confidence)
         )
@@ -2385,6 +2496,7 @@ class AttentionOrgWorkflow:
         )
         self._approvals[approval_id] = req
         task.status = "awaiting_approval"
+        is_final = step.step_id == self._plan.final_step_id  # type: ignore[union-attr]
         self._record(
             "human_notification",
             "system",
@@ -2395,7 +2507,11 @@ class AttentionOrgWorkflow:
                 "approval_id": approval_id,
                 "answer": req.answer,
                 "summary": req.summary,
-                "reason": "final output requires human approval",
+                "reason": (
+                    "final output requires human approval"
+                    if is_final
+                    else "step requires human approval before downstream work"
+                ),
                 "expires_at": expires_at,
                 "timeout_seconds": timeout_seconds,
                 "durable_timer": expires_at is not None,
@@ -2505,6 +2621,7 @@ class AttentionOrgWorkflow:
                 ),
             },
         )
+        is_final = req.step_id == self._plan.final_step_id  # type: ignore[union-attr]
         if approved:
             step.status = "done"
             if step.finished_at is None:
@@ -2519,14 +2636,25 @@ class AttentionOrgWorkflow:
                     "answer": req.answer,
                     "summary": req.summary,
                     "approved_by": actor,
+                    "approval_gate": "final" if is_final else "mid_workflow",
                 },
             )
-            self._complete_task(task, req.answer, now)
+            if is_final:
+                self._complete_task(task, req.answer, now)
+            else:
+                # Mid-workflow gate approved: release downstream work.
+                task.status = "active"
+                self._activate_downstream(task, now)
         else:
             step.status = "rejected"
-            step.error = "rejected by human"
+            error = (
+                "rejected by human"
+                if is_final
+                else f"rejected by human at gate {req.step_id}"
+            )
+            step.error = error
             step.finished_at = now
-            self._terminate_task(task, "rejected", "rejected by human", now, keep_step_id=req.step_id)
+            self._terminate_task(task, "rejected", error, now, keep_step_id=req.step_id)
         self._bump()
 
     # ------------------------------------------------------------------

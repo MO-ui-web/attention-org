@@ -16,10 +16,11 @@ if ($Provider -eq "deepseek" -and -not $env:DEEPSEEK_API_KEY) {
     }
 }
 
-# One scenario only: the 8-order release campaign adapted from Temporal's
-# order-fulfill-demo. Conditions are fixed to temporal_only vs attention_org.
+# One scenario only: the 8-candidate Background Check campaign adapted from
+# Temporal's official Background Check reference application. Conditions are
+# fixed to temporal_only vs attention_org.
 $evalArgs = @(
-    "-m", "attention_org.evaluation",
+    "-m", "attention_org.evaluation_background",
     "--provider", $Provider
 )
 if ($RunId) {

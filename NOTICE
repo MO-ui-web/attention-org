@@ -27,7 +27,16 @@ The OpenAI SDK is used only as an OpenAI-compatible client. DeepSeek API usage i
 
 ## 2. Scenario and data references
 
-### 2.1 Temporal Order Fulfill Demo
+### 2.1 Temporal Background Check Reference Application (current v3 scenario)
+
+- **Source:** [`temporalio/background-checks`](https://github.com/temporalio/background-checks) — the official Temporal **Reference Application** for human-driven long-running workflows ([Learn Temporal overview](https://learn.temporal.io/examples/go/background-checks/)).
+- **License:** Apache License 2.0 (declared in the upstream repository). The upstream NOTICE and LICENSE apply to the upstream project; AttentionOrg does not copy its Go source code.
+- **What we used:** The workflow structure and domain of the **8-candidate Background Check campaign** in v3 are adapted from the reference application: candidate consent via a Signal with a durable timeout; an SSN trace; federal criminal search; and, for the full package, state criminal, motor vehicle, and employment verification searches; adjudication/report; and human-driven manual steps. The evaluation compresses the reference application's long-lived, multi-workflow design into one Temporal Workflow with two durable human gates (candidate consent and hiring-manager approval), conditional search branches, and a deterministic synthetic policy.
+- **What is original:** The candidate records, paragraph text, policy wording, gold outcomes, candidate consent and hiring-manager script, and the AttentionOrg controller/evaluation code for this campaign are original synthetic material created for AttentionOrg. No candidate data is taken from the upstream repository, which does not ship a candidate dataset.
+- **What is not included:** No Go source code, UI assets, Docker/Kubernetes manifests, or upstream dataset files are copied into this project. The reference application's 7-day candidate acceptance window is shortened to an 8-second durable timer for local evaluation; this is documented as an evaluation adaptation.
+- **Attribution:** Background Check reference application © Temporal Technologies and contributors, licensed under Apache-2.0. See the upstream repository for its LICENSE and NOTICE.
+
+### 2.2 Temporal Order Fulfill Demo (v1/v2 historical scenario)
 
 - **Source:** [`temporal-sa/temporal-order-fulfill-demo`](https://github.com/temporal-sa/temporal-order-fulfill-demo) (a fork of [`steveandroulakis/temporal-order-fulfill`](https://github.com/steveandroulakis/temporal-order-fulfill)).
 - **What we used:** The scenario and mechanics of the **8-order release campaign** are inspired by the official demo's order-fulfillment workflow, including scenarios for human approval via `approveOrder` Signal, approval expiry/timeout, invalid orders, card-expiry payment failure, and high-value manual review.
@@ -37,14 +46,14 @@ The OpenAI SDK is used only as an OpenAI-compatible client. DeepSeek API usage i
 - **What is not included:** No upstream TypeScript source code is copied into this project. AttentionOrg implements its workflow, controller, prompts, evaluation, and scripts independently in Python.
 - **Before redistributing the campaign data:** If you redistribute `data/order_campaign_8.json` or derived datasets, review the upstream repository's terms with your own counsel, or replace the adapted example values with your own synthetic data. This NOTICE does not grant any rights to upstream material.
 
-### 2.2 HotpotQA (legacy QA fixture)
+### 2.3 HotpotQA (legacy QA fixture)
 
 - **Source:** Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William W. Cohen, Ruslan Salakhutdinov, Christopher D. Manning, *HotpotQA: A Dataset for Diverse, Explainable Multi-hop Question Answering*, EMNLP 2018. [ACL Anthology D18-1259](https://aclanthology.org/D18-1259/) · [arXiv:1809.09600](https://arxiv.org/abs/1809.09600).
 - **License:** CC BY-SA 4.0 (Creative Commons Attribution-ShareAlike 4.0 International), as documented in the dataset's project materials.
 - **Files:** `data/hotpotqa_pilot_8.json` is a legacy 8-question development fixture retained for engine-level regression tests and historical reference. It is not the current order-campaign evaluation.
 - **Conditions:** If you redistribute `data/hotpotqa_pilot_8.json` or derivatives, retain attribution to HotpotQA and comply with CC BY-SA 4.0, including the share-alike requirement for adapted material. The source parquet snapshot (`data/hotpotqa_distractor_validation.parquet`) is excluded by `.gitignore` and is not part of the distributed source.
 
-### 2.3 Other research and design references (no code copied)
+### 2.4 Other research and design references (no code copied)
 
 The following works informed the design of AttentionOrg. No source code, datasets, or model weights from these projects are included. They are listed for attribution and intellectual context; their inclusion does not imply endorsement of AttentionOrg.
 
@@ -56,6 +65,7 @@ The following works informed the design of AttentionOrg. No source code, dataset
 - **Lost in the Middle** — Nelson F. Liu et al., TACL 2024. [arXiv:2307.03172](https://arxiv.org/abs/2307.03172). Motivation for not accumulating unbounded context.
 - **LLMs Get Lost in Multi-Turn Conversation** — Philippe Laban et al., ICLR 2026. [arXiv:2505.06120](https://arxiv.org/abs/2505.06120). Motivation for focused, task-scoped prompts.
 - **Temporal documentation** — [Human-in-the-loop cookbook](https://docs.temporal.io/ai/cookbook/human-in-the-loop-python), [Event History](https://docs.temporal.io/encyclopedia/event-history/event-history-python), [Python message passing](https://docs.temporal.io/develop/python/message-passing), [Testing and Replay](https://docs.temporal.io/develop/python/best-practices/testing-suite#how-to-replay-a-workflow-execution).
+- **Context engineering** — Anthropic, [Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents); LangChain, [Context Engineering for Agents](https://www.langchain.com/blog/context-engineering-for-agents); Chroma, [Context Rot: How Increasing Input Tokens Impacts LLM Performance](https://www.trychroma.com/research/context-rot). Design guidance for role-scoped context selection, conditional context, structured handoff cards, and compression with preserved answer references. No code or datasets are copied.
 - **AgentScope** `ContextConfig` — [source](https://github.com/agentscope-ai/agentscope/blob/22b41813c16f8ac0ea5803e01875d30f7d019ea7/src/agentscope/agent/_config.py) and [compress-context docs](https://docs.agentscope.io/en/versions/2.0.8/building-blocks/context/compress-context); **StaffDeck** — [commit 9cc1840](https://github.com/OpenBMB/StaffDeck/commit/9cc184092a963631d29ebfe946f15ecc38da4766). Referenced only as public examples of ratio-based context compression thresholds; no code was copied.
 
 ---

@@ -114,3 +114,67 @@ def load_order_campaign(
         "labels": labels,
     }
     return orders, metadata
+
+
+def load_background_campaign(
+    path: str | Path,
+) -> tuple[list[WorkOrder], dict[str, Any]]:
+    """Load the Background Check v3 campaign and its hidden evaluation labels.
+
+    Adapted from Temporal's official Background Check reference application.
+    Candidate records are synthetic. Gold labels, human-gate script and expected
+    outcomes stay outside the WorkOrder boundary; agents see only the campaign
+    question and the seven visible paragraphs.
+    """
+
+    payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    raw_candidates = payload.get("candidates")
+    if not isinstance(raw_candidates, list) or not raw_candidates:
+        raise ValueError("background campaign must contain a non-empty candidates array")
+    orders: list[WorkOrder] = []
+    labels: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(raw_candidates):
+        if not isinstance(raw, dict):
+            raise ValueError(f"candidates[{index}] must be an object")
+        raw_paragraphs = raw.get("paragraphs")
+        if not isinstance(raw_paragraphs, list) or len(raw_paragraphs) != 7:
+            raise ValueError(
+                f"candidates[{index}].paragraphs must contain exactly 7 paragraphs"
+            )
+        paragraphs = [
+            Paragraph(title=str(p["title"]), text=str(p["text"]))
+            for p in raw_paragraphs
+        ]
+        work_id = str(raw["work_id"])
+        orders.append(
+            WorkOrder(
+                work_id=work_id,
+                question=str(raw["question"]),
+                paragraphs=paragraphs,
+                priority=int(raw["priority"]),
+                value=float(raw["value"]),
+            )
+        )
+        labels[work_id] = {
+            "tier": raw.get("tier"),
+            "expected_outcome": raw.get("expected_outcome"),
+            "expected_final_answer": raw.get("expected_final_answer"),
+            "consent_decision": raw.get("consent_decision"),
+            "final_decision": raw.get("final_decision"),
+            "reached_adjudication": raw.get("reached_adjudication"),
+            "reason": raw.get("reason", ""),
+        }
+    validate_work_orders(orders)
+    metadata = {
+        "scenario": payload.get("scenario", "background_check_campaign_v1"),
+        "title": payload.get("title", ""),
+        "adapted_from": payload.get("adapted_from", {}),
+        "campaign_date": payload.get("campaign_date"),
+        "consent_timeout_seconds": payload.get("consent_timeout_seconds"),
+        "approval_timeout_seconds": payload.get("approval_timeout_seconds"),
+        "final_step_id": payload.get("final_step_id", "adjudication"),
+        "consent_step_id": payload.get("consent_step_id", "consent_packet"),
+        "rules": payload.get("rules", {}),
+        "labels": labels,
+    }
+    return orders, metadata

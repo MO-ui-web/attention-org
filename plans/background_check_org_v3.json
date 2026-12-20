@@ -1,0 +1,349 @@
+{
+  "name": "background_check_org_v3",
+  "description": "Background-check organization v3, adapted from Temporal's official Background Check reference application: candidate consent is a durable mid-workflow human gate; SSN validity and package tier conditionally activate federal/state criminal, motor vehicle, and employment checks; an adjudicator applies the policy; a hiring manager approves the recommendation at a second durable human gate. Each role receives only its source record, policy, and compact upstream cards.",
+  "final_step_id": "adjudication",
+  "agents": [
+    {
+      "id": "intake",
+      "display_name": "Background Intake Clerk",
+      "role_prompt": "You are the Background Intake Clerk. Read the candidate and HR request. Extract the exact package tier: standard or full. Do not run or infer any search. Cite P1.",
+      "attention_budget_tokens": 1900,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "consent",
+      "display_name": "Candidate Consent Clerk",
+      "role_prompt": "You are the Candidate Consent Clerk. Using the candidate and HR request and the background check policy, draft a short, plain-language consent disclosure that tells the candidate which checks their package tier runs, that no search runs before they consent, and that a hiring manager reviews the final recommendation. Do not decide eligibility; answer must be null. Cite P1 and P7.",
+      "attention_budget_tokens": 2800,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "ssn_trace",
+      "display_name": "SSN Trace Analyst",
+      "role_prompt": "You are the SSN Trace Analyst. Read the SSN trace record. Determine whether the SSN trace is valid. Return answer exactly 'valid' or 'invalid'. Cite P2.",
+      "attention_budget_tokens": 1900,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "federal_criminal",
+      "display_name": "Federal Criminal Researcher",
+      "role_prompt": "You are the Federal Criminal Researcher. Read the federal criminal record. Determine whether the federal criminal search is clean or contains a record. Return answer exactly 'clean' or 'record'. Cite P3.",
+      "attention_budget_tokens": 1900,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "state_criminal",
+      "display_name": "State Criminal Researcher",
+      "role_prompt": "You are the State Criminal Researcher. This step runs only for full-package candidates with a valid SSN. Read the state criminal record. Return answer exactly 'clean' or 'record'. Cite P4.",
+      "attention_budget_tokens": 1900,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "motor_vehicle",
+      "display_name": "Motor Vehicle Researcher",
+      "role_prompt": "You are the Motor Vehicle Researcher. This step runs only for full-package candidates with a valid SSN. Read the motor vehicle record. Return answer exactly 'clear' or 'incident'. Cite P5.",
+      "attention_budget_tokens": 1900,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "employment_verification",
+      "display_name": "Employment Verification Researcher",
+      "role_prompt": "You are the Employment Verification Researcher. This step runs only for full-package candidates with a valid SSN. Read the employment verification record. Return answer exactly 'verified' or 'unverified'. Cite P6.",
+      "attention_budget_tokens": 1900,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "adjudicator",
+      "display_name": "Background Adjudicator",
+      "role_prompt": "You are the Background Adjudicator. Apply P7 to the intake tier, SSN result, and search handoffs; return exactly 'eligible' or 'not_eligible'. Evidence: cite P7, or set source to the exact upstream step id and quote '<step_id> answer: <value>' (e.g. source 'federal_criminal', quote 'federal_criminal answer: clean'). Never use 'handoff' or candidate ids as source. A hiring manager decides after your recommendation.",
+      "attention_budget_tokens": 2800,
+      "max_focus_seconds": 18.0,
+      "cooldown_seconds": 4.0
+    }
+  ],
+  "steps": [
+    {
+      "id": "intake",
+      "role": "intake",
+      "depends_on": [],
+      "instruction": "Read P1 (candidate and HR request). Determine the exact package tier. Ignore the search records and do not decide eligibility. Return answer exactly 'standard' or 'full'. Cite P1.",
+      "paragraph_indices": [
+        0
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": false,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "allowed_answers": [
+        "standard",
+        "full"
+      ],
+      "postcondition": "background_tier"
+    },
+    {
+      "id": "consent_packet",
+      "role": "consent",
+      "depends_on": [
+        "intake"
+      ],
+      "instruction": "Read P1 and P7 and the intake handoff. Draft a concise consent disclosure for the candidate covering: the checks their package tier runs, that no search runs until they consent, and that a hiring manager reviews the final recommendation. Do not decide eligibility. Return answer null; include evidence from P1 and P7. The candidate's human decision on this packet is the consent gate: approval permits searches to start; rejection declines the background check.",
+      "paragraph_indices": [
+        0,
+        6
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": false,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "requires_approval": true
+    },
+    {
+      "id": "ssn_trace",
+      "role": "ssn_trace",
+      "depends_on": [
+        "intake",
+        "consent_packet"
+      ],
+      "instruction": "The candidate has consented. Read P2 (SSN trace record). Determine whether the SSN trace is valid. Return answer exactly 'valid' or 'invalid'. Cite P2.",
+      "paragraph_indices": [
+        1
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": false,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "allowed_answers": [
+        "valid",
+        "invalid"
+      ],
+      "postcondition": "background_ssn"
+    },
+    {
+      "id": "federal_criminal",
+      "role": "federal_criminal",
+      "depends_on": [
+        "ssn_trace"
+      ],
+      "instruction": "Read P3 (federal criminal record) and the SSN trace handoff. This step runs only when the SSN trace is valid. Determine whether the federal criminal search is clean or contains a record. Return answer exactly 'clean' or 'record'. Cite P3.",
+      "paragraph_indices": [
+        2
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "run_if": [
+        {
+          "step": "ssn_trace",
+          "answer_in": [
+            "valid"
+          ]
+        }
+      ],
+      "allowed_answers": [
+        "clean",
+        "record"
+      ],
+      "postcondition": "background_federal"
+    },
+    {
+      "id": "state_criminal",
+      "role": "state_criminal",
+      "depends_on": [
+        "ssn_trace"
+      ],
+      "instruction": "Read P4 (state criminal record) and the SSN trace handoff. This step runs only for full-package candidates with a valid SSN. Determine whether the state criminal search is clean or contains a record. Return answer exactly 'clean' or 'record'. Cite P4.",
+      "paragraph_indices": [
+        3
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "run_if": [
+        {
+          "step": "intake",
+          "answer_in": [
+            "full"
+          ]
+        },
+        {
+          "step": "ssn_trace",
+          "answer_in": [
+            "valid"
+          ]
+        }
+      ],
+      "allowed_answers": [
+        "clean",
+        "record"
+      ],
+      "postcondition": "background_state"
+    },
+    {
+      "id": "motor_vehicle",
+      "role": "motor_vehicle",
+      "depends_on": [
+        "ssn_trace"
+      ],
+      "instruction": "Read P5 (motor vehicle record) and the SSN trace handoff. This step runs only for full-package candidates with a valid SSN. Determine whether the motor vehicle record is clear or contains an incident. Return answer exactly 'clear' or 'incident'. Cite P5.",
+      "paragraph_indices": [
+        4
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "run_if": [
+        {
+          "step": "intake",
+          "answer_in": [
+            "full"
+          ]
+        },
+        {
+          "step": "ssn_trace",
+          "answer_in": [
+            "valid"
+          ]
+        }
+      ],
+      "allowed_answers": [
+        "clear",
+        "incident"
+      ],
+      "postcondition": "background_motor"
+    },
+    {
+      "id": "employment_verification",
+      "role": "employment_verification",
+      "depends_on": [
+        "ssn_trace"
+      ],
+      "instruction": "Read P6 (employment verification record) and the SSN trace handoff. This step runs only for full-package candidates with a valid SSN. Determine whether employment is verified or unverified. Return answer exactly 'verified' or 'unverified'. Cite P6.",
+      "paragraph_indices": [
+        5
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "run_if": [
+        {
+          "step": "intake",
+          "answer_in": [
+            "full"
+          ]
+        },
+        {
+          "step": "ssn_trace",
+          "answer_in": [
+            "valid"
+          ]
+        }
+      ],
+      "allowed_answers": [
+        "verified",
+        "unverified"
+      ],
+      "postcondition": "background_employment"
+    },
+    {
+      "id": "adjudication",
+      "role": "adjudicator",
+      "depends_on": [
+        "intake",
+        "ssn_trace",
+        "federal_criminal",
+        "state_criminal",
+        "motor_vehicle",
+        "employment_verification"
+      ],
+      "instruction": "Read P7 and the upstream handoffs. Apply the policy: an invalid SSN means no searches and not eligible; a federal record is not eligible; for full packages a state record, motor vehicle incident, or unverified employment is not eligible; otherwise eligible. Skipped steps are not evidence. Return answer exactly 'eligible' or 'not_eligible'. Evidence: cite P7, or set source to the exact upstream step id and quote '<step_id> answer: <value>' (e.g. source 'federal_criminal', quote 'federal_criminal answer: clean'); never use 'handoff' or a candidate id as source. A hiring manager approves or rejects; no response expires.",
+      "paragraph_indices": [
+        6
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "requires_approval": true,
+      "allowed_answers": [
+        "eligible",
+        "not_eligible"
+      ],
+      "postcondition": "background_adjudication"
+    }
+  ]
+}

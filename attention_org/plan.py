@@ -170,6 +170,17 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
     if len(step_ids) != len(set(step_ids)):
         raise PlanError("duplicate step ids in plan")
     by_id = {step.id: step for step in plan.steps}
+    ancestors_by_step: dict[str, set[str]] = {}
+    for step in plan.steps:
+        seen: set[str] = set()
+        stack = list(step.depends_on)
+        while stack:
+            current = stack.pop()
+            if current in seen or current not in by_id:
+                continue
+            seen.add(current)
+            stack.extend(by_id[current].depends_on)
+        ancestors_by_step[step.id] = seen
     roles = set(agent_ids)
     for step in plan.steps:
         if step.role not in roles:
@@ -273,6 +284,50 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
             )
         if not isinstance(step.requires_answer, bool):
             raise PlanError(f"step {step.id} requires_answer must be boolean")
+        if not isinstance(step.requires_approval, bool):
+            raise PlanError(f"step {step.id} requires_approval must be boolean")
+        if not isinstance(step.run_if, list):
+            raise PlanError(f"step {step.id} run_if must be an array")
+        for condition in step.run_if:
+            if not isinstance(condition, dict) or set(condition) != {"step", "answer_in"}:
+                raise PlanError(
+                    f"step {step.id} run_if entries must contain exactly 'step' and 'answer_in'"
+                )
+            ref = condition["step"]
+            answer_in = condition["answer_in"]
+            if not isinstance(ref, str) or ref not in by_id:
+                raise PlanError(
+                    f"step {step.id} run_if references unknown step {ref!r}"
+                )
+            if ref == step.id:
+                raise PlanError(f"step {step.id} run_if references itself")
+            if ref not in ancestors_by_step[step.id]:
+                raise PlanError(
+                    f"step {step.id} run_if references {ref!r}, which is not an ancestor"
+                )
+            if not by_id[ref].requires_answer:
+                raise PlanError(
+                    f"step {step.id} run_if references {ref!r}, which produces no answer"
+                )
+            if not isinstance(answer_in, list) or not answer_in or not all(
+                isinstance(answer, str) and answer.strip() for answer in answer_in
+            ):
+                raise PlanError(
+                    f"step {step.id} run_if.answer_in for {ref!r} must be a non-empty "
+                    "array of non-empty strings"
+                )
+            if len(answer_in) != len(set(answer_in)):
+                raise PlanError(
+                    f"step {step.id} run_if.answer_in for {ref!r} must not contain duplicates"
+                )
+            allowed = set(by_id[ref].allowed_answers)
+            if allowed:
+                unknown_answers = sorted(set(answer_in) - allowed)
+                if unknown_answers:
+                    raise PlanError(
+                        f"step {step.id} run_if for {ref!r} uses answers outside its "
+                        f"allowed_answers: {', '.join(unknown_answers)}"
+                    )
         if not isinstance(step.block_on_blocked_reason, bool):
             raise PlanError(f"step {step.id} block_on_blocked_reason must be boolean")
         if step.answer_must_be_supported:
@@ -314,6 +369,8 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
     final = by_id[plan.final_step_id]
     if not final.requires_answer:
         raise PlanError("final step must set requires_answer=true")
+    if final.run_if:
+        raise PlanError("final step must always run; run_if is not allowed on it")
     if any(plan.final_step_id in step.depends_on for step in plan.steps):
         raise PlanError("final step must be a sink; another step depends on it")
     if len([s for s in plan.steps if s.requires_answer]) == 0:
@@ -474,6 +531,18 @@ def validate_policy(policy: PolicySpec) -> PolicySpec:
         or not 0.0 <= float(policy.min_answer_confidence) <= 1.0
     ):
         raise PlanError("min_answer_confidence must be a finite number in [0, 1]")
+    if (
+        not _is_int(policy.compression_min_upstream_tokens)
+        or policy.compression_min_upstream_tokens < 0
+    ):
+        raise PlanError("compression_min_upstream_tokens must be an integer >= 0")
+    if (
+        not _is_finite_number(policy.compression_min_upstream_fraction)
+        or not 0.0 <= float(policy.compression_min_upstream_fraction) <= 1.0
+    ):
+        raise PlanError(
+            "compression_min_upstream_fraction must be a finite number in [0, 1]"
+        )
     return policy
 
 

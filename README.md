@@ -1,35 +1,31 @@
 # AttentionOrg
 
-### A Temporal workflow for durable order release — with role-specialized LLM steps and closed-loop attention control
+### A Temporal workflow for human-driven background checks — with role-specialized LLM steps and closed-loop attention control
 
-**AttentionOrg is a Temporal Python project.** It runs an 8-order release campaign inside a single durable `AttentionOrgWorkflow`: six role-specialized LLM steps process each order, a human approves or rejects the final release through Temporal Signals, and an unanswered approval expires through a durable Temporal timer. A deterministic attention controller runs inside the same Workflow, on top of Temporal's state and Event History.
+[![Tests](https://img.shields.io/badge/tests-131%20passing-brightgreen)]()
+[![Release](https://img.shields.io/badge/release-v3.0.0-blue)]()
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-Temporal is the execution backbone — not a side integration. Signals carry human decisions. Durable timers enforce approval deadlines. Event History is the source of truth. The Temporal Worker hosts the Workflow and Activities. Temporal's Replayer verifies that recovery is deterministic.
+AttentionOrg is a **Temporal Python project**. v3 runs an 8-candidate **Background Check** campaign inside one durable `AttentionOrgWorkflow`, adapted from Temporal's official [Background Check reference application](https://github.com/temporalio/background-checks): candidate consent is a durable mid-workflow human gate; SSN validity and the package tier conditionally activate federal/state criminal, motor vehicle, and employment checks; an adjudicator applies the policy; a hiring manager approves or rejects the recommendation at a second durable human gate. Every wait is a Temporal Signal plus a durable timer.
 
-On top of that runtime, AttentionOrg adds three things Temporal does not prescribe: **role-scoped attention budgets**, a **closed-loop homeostasis controller** (compression, focus/rest, fairness, concurrency, quality and budget guards), and **evidence gates** for LLM output (grounding, deterministic order rules, allowed answers, confidence, approval context).
+On top of that runtime, AttentionOrg adds what Temporal does not prescribe: **role-scoped attention budgets**, a **closed-loop homeostasis controller** (compression, focus/rest, fair scheduling, adaptive concurrency, quality and budget guards), and **deterministic quality gates** (evidence grounding, allowed-answer tokens, policy postconditions, confidence thresholds, human gates).
 
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Temporal](https://img.shields.io/badge/Temporal-1.38-1F6FEB)
-![Tests](https://img.shields.io/badge/tests-93%20passing-brightgreen)
-![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+> **v3 in one line:** peak attention load **0.471** (v2: 0.536; **−12.1%**), mean **0.375** (v2: 0.477; **−21.4%**), **8/8 outcomes** and **6/6 reached recommendations** with **0 validation failures**, **12 human Signals + 2 durable expiries**, and total tokens **48,511** (v2: 78,716; **−38.4%**).
 
-> **v2 in one line:** peak attention load **0.536** (v1: 0.697; **−23.1%**), **0** calls above the 0.55 high-water mark, business outcomes held at **8/8** with **0** validation failures, extra tokens in the same range (+8.6k), and **34 control actions** executed by the controller.
+## Scope of v3.0.0
 
----
-
-## Scope of v2.0.0
-
-v2.0.0 is a complete vertical slice around **one Temporal workflow** and **one business process**: order release with human approval. It keeps the v1 architecture and focuses the release on one product feature: **lower attention load**.
+v3.0.0 is a complete vertical slice around **one Temporal workflow** and **one business process**: a human-driven background check with two durable human gates and conditional search branches.
 
 It ships:
 
 - **One Temporal Workflow** — `AttentionOrgWorkflow` in [`attention_org/workflows.py`](attention_org/workflows.py), plus three Activities, a Worker, a CLI launcher, and a human-signal CLI.
-- **One 6-role order-release plan** — `intake → payment_check / inventory_check / risk_check → supervisor → release → human approval` (v2 plan/policies in [`plans/`](plans); v1 plans retained for reproducing v1.0.0).
+- **One 8-step Background Check plan** — `intake → consent_packet [human gate] → ssn_trace → federal_criminal / state_criminal / motor_vehicle / employment_verification (conditional) → adjudication [human gate]`.
+- **Two Temporal-native human gates** — candidate consent and hiring-manager approval. Each is a Signal plus a durable timer; a declined consent rejects the case, an unanswered gate expires it, and nothing is auto-approved.
 - **One attention controller** — deterministic functions in [`attention_org/controller.py`](attention_org/controller.py), called by the Workflow; all control state is durable Workflow state.
-- **Tiered prompt contracts** — lean contracts for intake, the three checks, and release; full evidence contract for supervisor; plus wider compression coverage (15% upstream threshold) and a 0.55 high-water setpoint. Budgets are unchanged from v1.
-- **One evaluation campaign** — 8 orders, two conditions (`temporal_only` vs `attention_org`), same plan, prompts, model, data, human script, and Temporal runtime.
+- **Role-scoped minimal context** — each check receives only its own record; the SSN step receives no upstream card; adjudication receives compact `summary / answer / confidence` cards and the policy; the compressor must preserve exact `<step_id> answer: <value>` references, and the Workflow appends any missing references deterministically.
+- **One evaluation campaign** — 8 synthetic candidates, two conditions (`temporal_only` vs `attention_org`), same plan, prompts, model, data, human script, and Temporal runtime.
 - **Recovery demonstrations** — worker failure while an approval is pending, worker failure while inference is in flight, and deterministic Event History replay.
-- **93 automated tests** covering the Workflow state machine, controller, quality gates, order rules, evaluation gates, and v2 design guardrails.
+- **131 automated tests** covering the Workflow state machine, step-level human gates, conditional activation, controller, quality gates, Background Check rules, order rules, evaluation gates, and v3 design guardrails.
 
 The extension points are deliberate: add a plan, a policy, domain postconditions in [`rules.py`](attention_org/rules.py), or a provider adapter. The Temporal execution model and controller stay the same.
 
@@ -41,64 +37,90 @@ AttentionOrg is built directly on the **Temporal Python SDK** (`temporalio==1.38
 |---|---|---|
 | **Workflow** | `AttentionOrgWorkflow` owns all orchestration state: tasks, steps, leases, fencing epochs, approvals, cooldowns, calibration, quality/budget state, and the ledger. Time comes from `workflow.time()`. | `attention_org/workflows.py` |
 | **Activities** | `run_agent_step` performs one model call; `compress_agent_context` performs one compression call; `write_run_artifacts` projects the final result. Activities do I/O; the Workflow makes decisions. | `attention_org/activities.py` |
-| **Signals** | `human_approval`, `human_interrupt`, `human_resume`, `human_note` — human decisions and interventions arrive as Temporal Signals and enter the same ledger. | `attention_org/workflows.py`, `human_cli.py` |
-| **Queries** | `get_pending_approvals` (approval context), `get_status` (workflow/controller state), `get_ledger`, `get_task_result`. | `attention_org/workflows.py`, `human_cli.py` |
-| **Durable timers** | `approval_timeout_seconds` sets `expires_at`; the Workflow waits on a Temporal timer. Cooldowns also use `workflow.wait_condition(timeout=...)` / workflow time. | `_next_timer_delay`, `_expire_pending_approvals` |
+| **Signals** | `human_approval`, `human_interrupt`, `human_resume`, `human_note` — candidate consent, hiring-manager decisions, and interventions arrive as Temporal Signals and enter the same ledger. | `attention_org/workflows.py`, `human_cli.py` |
+| **Queries** | `get_pending_approvals` (approval context, including the gate `step_id`), `get_status` (workflow/controller state), `get_ledger`, `get_task_result`. | `attention_org/workflows.py`, `human_cli.py` |
+| **Durable timers** | Each human gate sets `expires_at`; the Workflow waits on a Temporal timer. Cooldowns also use `workflow.wait_condition(timeout=...)` / workflow time. | `_next_timer_delay`, `_expire_pending_approvals` |
 | **Worker & Task Queue** | `python -m attention_org.worker` polls the task queue and hosts the Workflow and Activities; `start-temporal.ps1` runs a local Temporal dev server with SQLite and UI. | `attention_org/worker.py`, `scripts/start-temporal.ps1` |
 | **Event History & Replay** | Event History is the recovery source. Recovery demos kill the Worker, restart it, and replay the recorded histories with Temporal's `Replayer`. | `scripts/approval_recovery_demo.py`, `scripts/crash_replay_demo.py` |
 | **Retry & fencing** | Temporal-level Activity retry is capped at one attempt; the Workflow performs bounded retries and re-checks lease/fence before each attempt. Stale results are discarded, not applied. | `_run_lease`, `_stale_reason` |
-| **Client / CLI** | `start_workflow.py` starts a Workflow through the Temporal client; `human_cli.py` sends Signals and Queries to a running Workflow; `evaluation.py` runs both conditions inside a local Temporal environment. | `attention_org/start_workflow.py`, `human_cli.py`, `evaluation.py` |
+| **Client / CLI** | `start_workflow.py` starts a Workflow through the Temporal client; `human_cli.py` sends Signals and Queries to a running Workflow; `evaluation_background.py` runs both conditions inside a local Temporal environment. | `attention_org/start_workflow.py`, `human_cli.py`, `evaluation_background.py` |
 
 ### Why this workflow needs Temporal
 
-Order release is a **durable, human-gated process**, not a single prompt:
+A background check is a **human-driven, long-running process**, not a single prompt:
 
-1. **It waits for a human.** The release recommendation must stop and wait for an approver. That wait may last seconds or hours and must survive process restarts. → Temporal **Signal** + Workflow state.
-2. **It expires cleanly.** If nobody answers, the order must become `expired` at a deadline — never auto-approved. → Temporal **durable timer** + deterministic Workflow decision.
-3. **It keeps per-order state.** Eight orders move through multiple steps concurrently, each with leases, budgets, and approvals. → one **Workflow** owning all state.
-4. **Failures must be safe.** Worker crashes, model errors, and retries must not double-apply a decision. → **Event History**, **fencing**, bounded retries, and **Replay**.
-5. **The process must be auditable.** We need to answer *why* an order was compressed, scheduled, paused, approved, or expired. → a single **ledger** whose events are produced by deterministic Workflow code and rebuilt on replay.
+1. **It waits for a candidate.** No search may run before consent. The Workflow must stop and wait for a person; that wait may last seconds or days and must survive process restarts. → Temporal **Signal** + Workflow state.
+2. **It waits again for a hiring manager.** The adjudication is only a recommendation until a human approves or rejects it; an unanswered approval expires and is never auto-approved. → a second Temporal **Signal** + **durable timer**.
+3. **It branches on durable facts.** SSN validity and package tier decide which searches run; invalid SSN short-circuits all searches; declined or unanswered consent stops the case before any search. → deterministic Workflow state + conditional step activation.
+4. **It keeps per-candidate state.** Eight candidates move through a conditional DAG concurrently, each with leases, budgets, and two approval gates. → one **Workflow** owning all state.
+5. **Failures must be safe.** Worker crashes, model errors, and retries must not double-apply a decision. → **Event History**, **fencing**, bounded retries, and **Replay**.
+6. **The process must be auditable.** We need to answer *why* a candidate was skipped, compressed, scheduled, paused, approved, or expired. → a single **ledger** rebuilt on replay.
 
-A prompt chain or a single chat completion has no durable timer, no Signal, no per-order state, no Worker boundary, and no replay. A custom script would have to rebuild a workflow engine around the problem. AttentionOrg uses Temporal for exactly these responsibilities, then layers attention control and quality gates on top.
+A prompt chain or a single chat completion has no durable mid-workflow gate, no two-stage human wait, no conditional Workflow state, no Worker boundary, and no replay. AttentionOrg uses Temporal for exactly these responsibilities, then layers attention control and quality gates on top.
 
-## How an order moves through the Workflow
+## How a candidate moves through the Workflow
 
 ```mermaid
 flowchart LR
-    H["Human approver / operator"] -- "Temporal Signals" --> CLI["human_cli"]
+    H["Candidate / Hiring manager"] -- "Temporal Signals" --> CLI["human_cli"]
     CLI -- "Signal / Query" --> W
 
     subgraph T["Temporal Worker + durable Workflow"]
-        W["AttentionOrgWorkflow<br/>tasks · steps · leases · approvals · ledger"]
+        W["AttentionOrgWorkflow<br/>tasks · steps · leases · gates · ledger"]
         W -- "Activity: run_agent_step" --> M["DeepSeek / pluggable LLM"]
         W -- "Activity: compress_agent_context" --> M
         W -- "Activity: write_run_artifacts" --> A[("runs/&lt;run-id&gt;")]
     end
 
     C["controller.py<br/>pure functions"] -.-> W
-    V["validation.py · rules.py<br/>evidence + order rules"] -.-> W
+    V["validation.py · rules.py<br/>evidence + background-check rules"] -.-> W
 ```
 
-The plan is a small DAG per order:
+The plan is a conditional DAG per candidate:
+
+```mermaid
+flowchart TD
+    I["intake<br/>tier: standard / full"] --> C["consent_packet<br/>HUMAN GATE: candidate consent"]
+    C --> S["ssn_trace<br/>valid / invalid"]
+    S -->|valid| F["federal_criminal"]
+    S -->|valid + full| ST["state_criminal"]
+    S -->|valid + full| MV["motor_vehicle"]
+    S -->|valid + full| EV["employment_verification"]
+    S -->|invalid: skip all searches| J["adjudication<br/>HUMAN GATE: hiring manager"]
+    F --> J
+    ST --> J
+    MV --> J
+    EV --> J
+    C -->|declined / timeout| X["rejected / expired"]
+    J -->|approved| DONE["completed"]
+    J -->|rejected| REJ["rejected"]
+    J -->|timeout| EXP["expired"]
+```
 
 | Step | Role sees | Produces | Enforced by the Workflow |
 |---|---|---|---|
-| `intake` | Order record + stock record | Order facts | Six-field output contract |
-| `payment_check` | Order + payment policy + intake handoff | `pass` / `fail` | `allowed_answers`, verbatim grounding, `order_payment` postcondition |
-| `inventory_check` | Order + stock record + fulfillment policy + intake handoff | `sufficient` / `insufficient` | `allowed_answers`, grounding, `order_inventory` postcondition |
-| `risk_check` | Order + risk policy + intake handoff | `standard` / `high_value` | `allowed_answers`, grounding, `order_risk` postcondition |
-| `supervisor` | All six records + three reviewer handoffs | `approve` / `reject` | `allowed_answers`, grounding, `order_supervisor_consistency` postcondition |
-| `release` | Supervisor handoff only | Final `approve` / `reject` | Answer must be supported upstream; evidence must be a subset of supervisor evidence |
-| **Human approval** | Approval context: recommendation, confidence, evidence, open questions, low-confidence flag, `expires_at` | `approved` / `rejected` / timed out | Temporal **Signal** or **durable timer**; terminal `completed` / `rejected` / `expired` |
+| `intake` | P1 candidate and HR request | `standard` / `full` | `allowed_answers`, grounding, `background_tier` postcondition |
+| `consent_packet` | P1 + P7 policy + intake handoff | Consent disclosure (`answer: null`) | **Human gate 1**: candidate Signal, durable timer; decline → `rejected`, timeout → `expired` |
+| `ssn_trace` | P2 SSN trace record (no upstream card) | `valid` / `invalid` | `allowed_answers`, grounding, `background_ssn` postcondition |
+| `federal_criminal` | P3 federal criminal record | `clean` / `record` | Runs only when SSN is valid; grounding, `background_federal` postcondition |
+| `state_criminal` | P4 state criminal record | `clean` / `record` | Runs only for full tier + valid SSN; grounding, `background_state` postcondition |
+| `motor_vehicle` | P5 motor vehicle record | `clear` / `incident` | Runs only for full tier + valid SSN; grounding, `background_motor` postcondition |
+| `employment_verification` | P6 employment verification record | `verified` / `unverified` | Runs only for full tier + valid SSN; grounding, `background_employment` postcondition |
+| `adjudication` | P7 policy + compact upstream cards | `eligible` / `not_eligible` | Runs after skipped/complete searches; grounding, `background_adjudication` postcondition; **Human gate 2**: hiring-manager Signal, durable timer |
+| **Human gates** | Approval context: candidate/tier, recommendation, confidence, evidence, open questions, `expires_at`, gate `step_id` | `approved` / `rejected` / timed out | Temporal **Signal** or **durable timer**; terminal `completed` / `rejected` / `expired` |
 
-### The approval path is pure Temporal
+The policy encoded in P7: candidate consent is required before any search; invalid SSN → no searches and `not_eligible`; federal record → `not_eligible`; for full packages a state record, motor vehicle incident, or unverified employment → `not_eligible`; otherwise `eligible`. Every recommendation is routed to a hiring manager; an unanswered approval expires.
 
-1. `release` passes validation. The Workflow sets the task to `awaiting_approval`, creates an `ApprovalRequest` with `expires_at = now + approval_timeout_seconds`, and records `human_notification`.
+### The human-gate path is pure Temporal
+
+1. When a gated step passes validation, the Workflow sets it to `awaiting_approval`, creates an `ApprovalRequest` with `expires_at = now + approval_timeout_seconds`, and records `human_notification` with the gate's `step_id`.
 2. The Workflow calls `workflow.wait_condition(...)` with a timeout derived from the approval deadline (or cooldown, whichever is earlier). No process sleeps; the Worker is free.
-3. `python -m attention_org.human_cli approvals --workflow-id ...` sends a **Query** (`get_pending_approvals`) and prints the approval context.
-4. `... approve` / `... reject` sends a **Signal** (`human_approval`) with an `approval_id`. The Workflow validates the approval, records `human_approval`, and finishes `completed` or `rejected`.
-5. If no Signal arrives before `expires_at`, the **durable timer** fires. The Workflow records `approval_expired`, sets the task to `expired`, and keeps the release recommendation in the step output for audit. Late Signals are rejected and recorded with `late_signal_actor`.
-6. Worker failure while the approval is pending does not lose the approval. The pending request and `expires_at` are Workflow state in Event History; after restart the Workflow still shows the same approval, and the approver can approve or let it expire.
+3. `python -m attention_org.human_cli approvals --workflow-id ...` sends a **Query** (`get_pending_approvals`) and prints candidate/tier, recommendation, evidence, confidence, open questions, gate `step_id`, and `expires_at`.
+4. `... approve` / `... reject` sends a **Signal** (`human_approval`) with an `approval_id`.
+   - **Candidate consent:** approval marks the gate done and activates the search branch; rejection terminates the case as `rejected` before any search.
+   - **Hiring manager:** approval completes the case as `completed`; rejection terminates it as `rejected`.
+5. If no Signal arrives before `expires_at`, the **durable timer** fires. The Workflow records `approval_expired`, marks the gate and case `expired`, and keeps the step output for audit. Late Signals are rejected and recorded with `late_signal_actor`.
+6. Worker failure while either gate is pending does not lose the gate. The pending request, its `step_id`, and `expires_at` are Workflow state in Event History; after restart the same gate is still pending, and the human can approve or let it expire.
 
 The exact same human path exists for `human_interrupt` (pause + revoke lease), `human_resume` (requires the current `pause_epoch`), and `human_note` (audit-only ledger note).
 
@@ -111,6 +133,20 @@ The exact same human path exists for `human_interrupt` (pause + revoke lease), `
   - **Approval pending:** kill the Worker → restart → the same pending approval survives → approve to `completed`, let it expire, or stay down past the deadline and still see `expired` on recovery; all Event Histories replay.
   - **Inference in flight:** kill the Worker during a model call → restart → the lease is recovered and the Workflow completes; Replayer succeeds.
 
+## Built on Temporal's Background Check reference application
+
+Temporal's [Learn: Example Applications](https://learn.temporal.io/examples/) lists the **Background Check Application in Go** as a **Reference Application** — a fully documented, end-to-end, human-driven long-running workflow ([overview](https://learn.temporal.io/examples/go/background-checks/), [source](https://github.com/temporalio/background-checks), Apache-2.0). The reference application models:
+
+- candidate acceptance via a Signal with a 7-day timeout;
+- an SSN trace that validates identity and discovers known addresses;
+- federal criminal search, state criminal search, motor vehicle search, and employment verification (the last a human researcher step);
+- a full-package vs standard-package scope; and
+- a report to the hiring manager.
+
+AttentionOrg v3 adapts that **workflow shape** into one Python Temporal Workflow for an 8-candidate evaluation campaign: the candidate-acceptance Signal becomes the mid-workflow consent gate; the searches become conditional LLM roles with deterministic policy postconditions; the manual researcher step becomes the employment-verification role; and the report becomes the adjudication plus hiring-manager approval gate. The official 7-day acceptance window is shortened to an 8-second durable timer for local evaluation.
+
+All candidate records, paragraph text, policy wording, gold outcomes, human script, and evaluation code are **original synthetic material**; no Go source code, UI assets, or upstream data are copied. See [`NOTICE`](NOTICE) for attribution and the Apache-2.0 reference.
+
 ## The attention controller: what AttentionOrg adds to Temporal
 
 Temporal owns **durability**; AttentionOrg's controller owns **how much attention each role gets, and when**. The controller is deterministic: pure functions in [`controller.py`](attention_org/controller.py), driven by `workflow.time()` and durable Workflow fields. It runs inside the Workflow, so every control decision is replayable and written to the same ledger.
@@ -118,69 +154,78 @@ Temporal owns **durability**; AttentionOrg's controller owns **how much attentio
 | Control loop | What it observes | What it does | Ledger event(s) |
 |---|---|---|---|
 | **Pressure + actual usage** | Estimated pressure; actual `prompt_tokens / attention_budget_tokens` from each inference | Asymmetric EWMA calibration; predicted pressure; drives compression, admission, scoring, concurrency | `lease_granted`, `pressure_overshoot` |
-| **Context compression** | Predicted pressure > high threshold | Compression Activity; re-estimates target step; rejects if no gain | `context_compressed`, `context_compression_rejected`, `compression_failed` |
+| **Context compression** | Predicted pressure > high threshold and upstream tokens above the policy floor | Compression Activity; preserves exact answer references; re-estimates; rejects if the saving is too small | `context_compressed`, `context_compression_rejected`, `compression_failed` |
 | **Context expansion** | Predicted pressure < low threshold and plan allows it | Adds permitted upstream fields within high threshold and minimum gain | `context_expanded`, `context_expansion_skipped` |
 | **Focus / rest** | Rolling focus fraction and focus streak | Cooldown after sustained focus; rest scales with overshoot | `cooldown_started` |
 | **Fairness** | Candidate wait time | Wait-aware boost after grace; next-available-slot priority after guarantee | `fairness_boost_applied`, `fairness_guaranteed` |
 | **Adaptive concurrency** | Active predicted pressure, quality stress, budget stress | Downshift/restore the effective concurrency limit; never preempts in-flight calls | `concurrency_limit_changed` |
 | **Quality guard** | Recent validation/execution failure rate | Tightens compression threshold and reduces concurrency | `quality_guard_engaged/released` |
 | **Token budget guard** | Actual spent + in-flight reservation + next lease projection | `tight` / `exhausted` admission control; blocks new work when exhausted | `budget_guard_changed`, `budget_admission_denied` |
-| **Human gate** | Approval Signals and durable timer | Approve, reject, expire, pause, resume | `human_approval`, `approval_expired`, `human_interrupt`, `human_resume` |
+| **Human gates** | Consent and hiring-manager Signals and durable timers | Approve, reject, expire, pause, resume | `human_approval`, `approval_expired`, `human_interrupt`, `human_resume` |
 
 All controller state is part of the Workflow, so Temporal replay reconstructs the same control decisions. All controller actions are captured in `ledger.jsonl` and summarized in `metrics.loops`.
 
-### What changed in v2
+### What changed in v3
 
-v2 keeps the same Temporal Workflow, model (`deepseek-flash`), data, human script, quality gates, and **attention budgets** as v1. Both conditions share the v2 plan and prompts; only `controller_mode` differs (`temporal_only` = no controller; `attention_org` = enabled).
+v3 changes the evaluation task to the Background Check reference application and adds the Temporal capabilities that task requires. Both conditions share the same v3 plan, prompts, model, data, human script, and quality gates; only `controller_mode` differs (`temporal_only` = no controller; `attention_org` = enabled).
 
-| Change | v1.0.0 | v2.0.0 | Why |
+| Change | v2.0.0 | v3.0.0 | Why |
 |---|---|---|---|
-| Prompt contracts | full contract on every step | **lean contract** for intake, the three checks, and release; **full contract** for supervisor | Cut fixed prompt overhead on short steps while keeping the strongest evidence contract on the decision step |
-| Compression coverage | upstream ≥ 20% of budget | upstream **≥ 15%** of budget | Medium-sized supervisor handoffs are worth compressing too; all 8 orders compress |
-| Attention high-water threshold | 0.70 | **0.55** | The controller intervenes earlier; no inference runs above the new high-water mark |
-| Attention budgets | v1 values | **unchanged** | Load reduction comes from less context, not more quota |
-| Data, human script, quality gates | v1 | **unchanged** | Results stay comparable and quality cannot be relaxed |
+| Scenario | 8-order release campaign | **8-candidate Background Check campaign** | Use a more complex, official Temporal reference application |
+| Human gates | 1 final approval | **2 durable gates**: candidate consent + hiring-manager approval | Match the official human-driven workflow; two Signal/timer paths |
+| Step graph | Fixed 6-step DAG | **Conditional DAG**: standard vs full; invalid SSN short-circuits all searches; consent decline/timeout stops the case | Real Workflow state branching; fewer unnecessary calls |
+| Role context | Full six-record packet per reviewer | **Role-scoped**: each check sees only its own record; SSN sees no upstream card; adjudication sees compact cards + P7 | Isolate / select: smallest high-signal context per role |
+| Compression | 15% upstream floor, 250-token floor | Policy floor **120 tokens / 6%**; compressor must preserve `<step_id> answer: <value>` references; missing references appended deterministically | Let the controller compress the compact adjudication handoff without losing evidence provenance |
+| Attention high-water threshold | 0.55 | **0.40** | Intervene earlier on the new, smaller context envelope |
+| Attention budgets | 1750–3700 | **1900–2800** (all within the v2 range) | No budget increase; load reduction comes from context scoping and branches |
+| Data, human script, quality gates | v2 | **v3 synthetic data, scripted human, unchanged quality gates** | Success rate and evidence standards stay fixed |
+
+### Attention load: v3 campaign
 
 **Attention load** is actual context pressure: prompt tokens divided by the role's attention budget.
 
-| Metric | v2 temporal_only | v2 attention_org | v1 attention_org |
+| Metric | v3 temporal_only | v3 attention_org | v2 attention_org |
 |---|---:|---:|---:|
-| Peak actual context pressure | 0.735 | **0.536** | 0.697 |
-| Mean actual context pressure | 0.503 | **0.477** | 0.601 |
-| Calls above high (v2: 0.55; v1: 0.70) | 8 | **0** | 0 |
+| Peak actual context pressure | 0.466 | **0.471** | 0.536 |
+| Mean actual context pressure | 0.378 | **0.375** | 0.477 |
+| Calls above high (v3: 0.40; v2: 0.55) | 4 | **3** | 0 |
 | Calls above hard (0.80) | 0 | 0 | 0 |
 
-- vs v1 `attention_org`: peak **−23.1%**, mean **−20.6%**.
-- vs the same-workflow v2 baseline: peak **−27.1%**, mean **−5.0%**.
-- Per-step peak actual pressure in v2: intake **0.406**, checks **0.536**, supervisor **0.531** (8/8 compressed), release **0.474**.
+- vs v2 `attention_org`: peak **−12.1%**, mean **−21.4%**.
+- Same-task baseline: mean **0.378 → 0.375** and calls above the 0.40 high-water mark **4 → 3**; peak was essentially flat (0.466 → 0.471) in the final run. The v2→v3 reduction comes from **role-scoped context and conditional branches** in the shared workflow; the controller then adds compression, concurrency, rest, and fairness on top (see control actions below).
+- Per-step mean / max actual pressure in v3 `attention_org`: intake **0.371 / 0.372**, consent **0.356 / 0.357**, SSN **0.357 / 0.359**, federal **0.375 / 0.379**, state **0.376 / 0.379**, motor vehicle **0.381 / 0.384**, employment **0.382 / 0.388**, adjudication **0.417 / 0.471**.
 
 ### Token envelope
 
-v2 spends its extra tokens in the same range as v1 while using fewer tokens in total:
+v3 uses **fewer tokens than v2** in total and in controller overhead:
 
-| Metric | v2 temporal_only | v2 attention_org | v1 attention_org |
+| Metric | v3 temporal_only | v3 attention_org | v2 attention_org |
 |---|---:|---:|---:|
-| Total tokens | 70,083 | **78,716** | 90,899 |
-| Extra tokens vs baseline | — | **+8,633 (+12.3%)** | +7,048 (+8.4%) |
+| Total tokens | 45,466 | **48,511** | 78,716 |
+| Extra tokens vs baseline | — | **+3,045 (+6.7%)** | +8,633 (+12.3%) |
 
-The extra spend stays in the same single-digit-thousand range as v1 (+8.6k vs +7.0k; inside the +10k guardrail), while total tokens fall **13.4%** versus v1. Attention load is the product feature; the token envelope is the constraint.
+Total tokens are **38.4% lower than v2**; extra controller overhead is **+3,045** versus v2's **+8,633**. The token envelope stays well inside v2's order of magnitude. Attention load is the product feature; token spend is the constraint, and v3 lowers both.
 
-### Control actions executed in v2
+### Control actions executed in v3
 
-The controller executed **34 control actions** in the v2 campaign:
+The controller executed **18 control actions** in the final v3 campaign:
 
 | Action | Count | Notes |
 |---|---:|---|
-| Context compressions | **8** | Every supervisor step; predicted pressure moved below the 0.55 threshold |
-| Concurrency-limit adjustments | **6** | Downshifts and recoveries driven by active predicted pressure |
+| Context compressions accepted | **2** | Adjudication handoffs; predicted pressure moved below the 0.40 high threshold; answer references preserved for grounding |
+| Compression attempts rejected by the savings guard | **2** | Correctly refused when the compressed prompt did not save enough budget |
+| Concurrency-limit adjustments | **4** | Downshifts/recoveries driven by active predicted pressure |
 | Focus cooldowns | **1** | Restores attention rhythm after sustained focus |
-| Fairness boosts | **15** | Wait-aware weighting after grace |
-| Fairness guarantee grants | **4** | Priority for the next available slot |
-| Calibration samples | **48** | Actual-vs-estimated feedback (not counted in the 34 actions) |
+| Fairness boosts | **9** | Wait-aware weighting after grace |
+| Calibration samples | **45** | Actual-vs-estimated feedback (not counted in the 18 actions) |
 
-**Quality is not traded away:** both conditions return **8/8 correct release recommendations** and **8/8 expected outcomes** — 4 `completed`, 3 `rejected`, 1 `expired`. Each condition records 7 human approve/reject Signals and one durable 10-second approval expiry (ORD-1003); validation failures are **0**; the campaign grounds **241** evidence items for `attention_org` vs 227 for the baseline. The activation gate passes.
+### Quality is not traded away
 
-This is the core claim of v2: **leaner context contracts plus earlier compression lower peak attention load by 23% versus v1, while quality stays at 8/8 with zero validation failures, extra token spend stays in the same range, and every control action remains auditable and replayable.**
+- **Business outcomes preserved:** both conditions produce **8/8 expected outcomes** — 2 `completed`, 4 `rejected`, 2 `expired`.
+- **Recommendations:** **6/6 correct** among the 6 candidates that reach adjudication; the other 2 exit at the candidate-consent gate by design (one decline, one timeout), so no recommendation is requested. Overall campaign success rate: **100%** (8/8 candidates).
+- **Human gates:** **12 Signals + 2 durable expiries** per condition; consent 7 Signals + 1 expiry (CAND-1007); hiring manager 5 Signals + 1 expiry (CAND-1005); **8/8 human-gate matches**; `approval_expired` and `expired` terminal states correct; late Signals rejected.
+- **Validation:** **0** output/evidence validation failures; grounding, allowed answers, confidence threshold, and all seven Background Check postconditions enforced; **125** grounded evidence items for `attention_org` vs 127 for baseline.
+- **Activation gate:** **VALID** — policy parity, zero baseline controller actions, positive controller actions, complete human Signals, both durable expiries, and the quality gate (outcomes, recommendations, human gates, zero validation failures) all pass.
 
 ## Quickstart
 
@@ -209,7 +254,7 @@ The key is read from the environment; it is never written to the repository.
 
 ### 3. Run the Temporal campaign
 
-One command starts a local Temporal environment, a Worker, and the scripted human approver, then runs both conditions:
+One command starts a local Temporal environment, a Worker, and the scripted candidate + hiring-manager human, then runs both conditions:
 
 ```powershell
 .\scripts\run-eval.ps1 -Provider deepseek -RunId eval-local
@@ -222,7 +267,7 @@ Outputs under `runs/eval-local/`:
 
 The command prints the activation-gate result. Raw runs are excluded from git; event histories from the recovery demos are written under their run directories.
 
-### 4. Run Temporal and drive approvals yourself
+### 4. Run Temporal and drive the two human gates yourself
 
 Start Temporal and the Worker in separate terminals:
 
@@ -233,42 +278,46 @@ Start Temporal and the Worker in separate terminals:
 # Terminal 2: Temporal Worker on the task queue
 .\scripts\run-worker.ps1
 
-# Terminal 3: start an order-release Workflow (long approval window for manual review)
-.\.venv\Scripts\python.exe -m attention_org.start_workflow --run-id order-demo --approval-timeout-seconds 120
+# Terminal 3: start a Background Check Workflow (long gate windows for manual review)
+.\.venv\Scripts\python.exe -m attention_org.start_workflow --run-id background-demo --approval-timeout-seconds 120
 ```
 
 Now inspect the Workflow in two ways:
 
 ```powershell
-# Temporal UI: open http://localhost:8233 and select workflow attention-org-order-demo
+# Temporal UI: open http://localhost:8233 and select workflow attention-org-background-demo
 # Temporal CLI (optional): show Event History
-.\.temporal-cli\temporal-sdk-python-1.38.0.exe workflow show --workflow-id attention-org-order-demo
+.\.temporal-cli\temporal-sdk-python-1.38.0.exe workflow show --workflow-id attention-org-background-demo
 
-# Query pending approvals through the human CLI
-.\.venv\Scripts\python.exe -m attention_org.human_cli approvals --workflow-id attention-org-order-demo
+# Query pending gates through the human CLI (returns step_id: consent_packet or adjudication)
+.\.venv\Scripts\python.exe -m attention_org.human_cli approvals --workflow-id attention-org-background-demo
 ```
 
-Approve or reject:
+The first pending gate for each candidate is `consent_packet`. Approve it to start the searches; later a second gate for `adjudication` appears for the hiring-manager decision:
 
 ```powershell
-.\.venv\Scripts\python.exe -m attention_org.human_cli approve --workflow-id attention-org-order-demo --approval-id approval-0001 --note "approved" --actor local-user
-.\.venv\Scripts\python.exe -m attention_org.human_cli reject  --workflow-id attention-org-order-demo --approval-id approval-0001 --note "not approved" --actor local-user
+# Candidate consents (first gate); use the approval_id from the query
+.\.venv\Scripts\python.exe -m attention_org.human_cli approve --workflow-id attention-org-background-demo --approval-id approval-0001 --note "candidate consents" --actor candidate
+
+# Hiring manager decides after adjudication (second gate); use its approval_id
+.\.venv\Scripts\python.exe -m attention_org.human_cli approve --workflow-id attention-org-background-demo --approval-id approval-0002 --note "recommendation accepted" --actor hiring-manager
+.\.venv\Scripts\python.exe -m attention_org.human_cli reject  --workflow-id attention-org-background-demo --approval-id approval-0002 --note "not approved" --actor hiring-manager
 ```
 
-Other human Signals:
+Other human Signals (for a candidate such as `CAND-1001`):
 
 ```powershell
-.\.venv\Scripts\python.exe -m attention_org.human_cli interrupt --workflow-id attention-org-order-demo --work-id ORD-1001 --reason "needs review"
-.\.venv\Scripts\python.exe -m attention_org.human_cli resume --workflow-id attention-org-order-demo --work-id ORD-1001 --pause-epoch 1
-.\.venv\Scripts\python.exe -m attention_org.human_cli note --workflow-id attention-org-order-demo --work-id ORD-1001 --text "checking with finance"
+.\.venv\Scripts\python.exe -m attention_org.human_cli interrupt --workflow-id attention-org-background-demo --work-id CAND-1001 --reason "needs review"
+.\.venv\Scripts\python.exe -m attention_org.human_cli resume --workflow-id attention-org-background-demo --work-id CAND-1001 --pause-epoch 1
+.\.venv\Scripts\python.exe -m attention_org.human_cli note --workflow-id attention-org-background-demo --work-id CAND-1001 --text "checking consent record"
 ```
 
-`resume` requires the current `pause_epoch`; when omitted, the CLI queries it and sends it.
+`resume` requires the current `pause_epoch`; when omitted, the CLI queries it and sends it. A gate that receives no Signal before `expires_at` is expired by the durable timer and the case ends `expired`.
 
 ### 5. Tests and recovery demonstrations
 
 ```powershell
-# 93 automated tests
+# 131 automated tests
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
 # Temporal recovery: worker killed while an approval is pending
@@ -287,54 +336,52 @@ Both demos write Event Histories and evidence JSON under their run directories; 
 .\.venv\Scripts\python.exe scripts\release_check.py
 ```
 
-Checks personal paths, credential patterns, policy parity, and scenario provenance across publishable files.
+Checks personal paths, credential patterns, policy parity for both the Background Check and order scenarios, and scenario provenance across publishable files.
 
 ## Verification
 
 | Temporal / system behavior | Verification |
 |---|---|
-| Workflow state, signals, timers | Both conditions complete 8/8 recommendations and 8/8 expected outcomes; 7 human Signals + 1 durable 10s expiry per condition; `approval_expired` and `expired` terminal states correct |
-| Manual approval path | `get_pending_approvals` exposes recommendation, confidence, evidence, open questions, low-confidence flag, and `expires_at`; approve/reject transitions to `completed`/`rejected` |
+| Workflow state, signals, timers | Both conditions produce 8/8 expected outcomes and 6/6 reached recommendations; **12 human Signals + 2 durable 8s expiries** per condition; `approval_expired`, `rejected`, and `expired` terminal states correct |
+| Mid-workflow human gate | `consent_packet` enters `awaiting_approval`; no search is ready while consent is pending; approve activates searches, reject terminates before any search, timeout expires the case |
+| Conditional activation | CAND-1001 (standard) skips state/motor/employment; CAND-1004 (invalid SSN) skips all four searches and adjudicates `not_eligible`; CAND-1006 (consent declined) and CAND-1007 (consent timeout) skip all downstream work; CAND-1002 (full, valid SSN) runs every step |
+| Manual gate path | `get_pending_approvals` exposes candidate/tier, recommendation, confidence, evidence, open questions, low-confidence flag, gate `step_id`, and `expires_at`; approve/reject transitions to `completed`/`rejected`/`expired` |
 | Approval-pending worker failure | 3 scenarios, **6/6** checks passed: pending approval survives two worker restarts; approve-after-restart completes; expire-after-restart expires; worker down past deadline still expires; all 3 Event Histories replay |
 | Inference-lease crash/replay | 4 checks passed: Workflow completed, lease survived worker crash, single lease, Replayer succeeded |
-| Evidence and answer quality | 0 output/evidence validation failures in the campaign; grounding, upstream citations, final-evidence subset, allowed answers, and order postconditions enforced |
-| Evaluation validity | Activation gate checks policy parity, zero baseline controller actions, positive controller actions, complete human Signals, and timeout expiry in both conditions |
-| v2 attention load | Peak **0.536** vs baseline 0.735; mean **0.477** vs 0.503; **0** calls above the 0.55 high threshold (baseline: 8); 8/8 compressed supervisor steps |
-| v2 token envelope | Extra tokens **+8,633** vs baseline (v1: +7,048); total **78,716** vs v1 90,899 (−13.4%); all budgets unchanged |
-| v2 quality | 8/8 recommendations, 8/8 outcomes, **0** validation failures, 7 human Signals + 1 expiry per condition, 241 grounded evidence items vs 227 baseline; activation gate VALID |
-| Automated tests | **93 passing** — controller, plan, validation, quality gates, order rules, Workflow, evaluation gates, input validation, v2 design guardrails |
+| Evidence and answer quality | 0 output/evidence validation failures; grounding, upstream answer references, allowed answers, confidence threshold, and seven Background Check postconditions enforced; 125 grounded evidence items (attention) vs 127 (baseline) |
+| Evaluation validity | Activation gate checks policy parity, zero baseline controller actions, positive controller actions, complete human Signals, both expected durable expiries, and the quality gate; **VALID** |
+| v3 attention load | Peak **0.471** vs baseline 0.466; mean **0.375** vs 0.378; calls above the 0.40 high threshold **3** vs 4; hard-threshold calls 0; v2 reference: 0.536 / 0.477 |
+| v3 token envelope | Total **48,511** vs baseline 45,466 (+3,045; +6.7%); **−38.4%** vs v2 78,716; extra **+3,045** vs v2 +8,633 |
+| v3 quality | 8/8 outcomes, 6/6 reached recommendations, 0 validation failures, 12 Signals + 2 expiries, 8/8 human-gate matches, 100% success; activation gate **VALID** |
+| Automated tests | **131 passing** — controller, plan, conditional activation, mid-workflow gates, validation, quality gates, Background Check rules, order rules, Workflow E2E, evaluation gates, v3 design guardrails |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| [`attention_org/workflows.py`](attention_org/workflows.py) | `AttentionOrgWorkflow`: durable state, Signals, Queries, timers, controller integration, ledger |
+| [`attention_org/workflows.py`](attention_org/workflows.py) | `AttentionOrgWorkflow`: durable state, Signals, Queries, two human gates, conditional activation, controller integration, ledger |
 | [`attention_org/activities.py`](attention_org/activities.py) | Temporal Activities: model step, compression, artifact write |
 | [`attention_org/worker.py`](attention_org/worker.py) · [`start_workflow.py`](attention_org/start_workflow.py) | Temporal Worker and Workflow launcher |
-| [`attention_org/human_cli.py`](attention_org/human_cli.py) | Signal/Query CLI for human approval, interrupt, resume, note |
+| [`attention_org/human_cli.py`](attention_org/human_cli.py) | Signal/Query CLI for candidate consent, hiring-manager approval, interrupt, resume, note |
 | [`attention_org/controller.py`](attention_org/controller.py) | Pure homeostatic control functions |
-| [`attention_org/rules.py`](attention_org/rules.py) · [`validation.py`](attention_org/validation.py) | Deterministic order postconditions and evidence/output gates |
-| [`attention_org/prompts.py`](attention_org/prompts.py) · [`providers.py`](attention_org/providers.py) | Tiered lean/full prompt contracts; DeepSeek and mock providers |
-| [`attention_org/evaluation.py`](attention_org/evaluation.py) | Two-condition Temporal campaign, activation gate, report generation |
-| [`plans/`](plans) | v2 order-release plan and matched policies (`temporal_only` / `attention_org`); v1 plans retained for reproducing v1.0.0 |
-| [`scripts/`](scripts) | Temporal launcher, worker, evaluation, recovery demos, release check |
-| [`tests/`](tests) | 93 automated tests |
-| [`data/`](data) | 8-order campaign data and legacy QA regression fixture |
+| [`attention_org/rules.py`](attention_org/rules.py) · [`validation.py`](attention_org/validation.py) | Background Check and order postconditions; evidence/output gates |
+| [`attention_org/prompts.py`](attention_org/prompts.py) · [`providers.py`](attention_org/providers.py) | Lean/full prompt contracts; answer-reference-preserving compression; DeepSeek and mock providers |
+| [`attention_org/evaluation_background.py`](attention_org/evaluation_background.py) | Two-condition Background Check campaign, dual-gate human script, activation + quality gate, report |
+| [`plans/`](plans) | v3 Background Check plan and matched policies (`temporal_only` / `attention_org`); v2 order plans retained for reproducing v2.0.0 |
+| [`scripts/`](scripts) | Temporal launcher, worker, evaluation, Background Check data builder, recovery demos, release check |
+| [`tests/`](tests) | 131 automated tests |
+| [`data/`](data) | 8-candidate Background Check campaign data, 8-order campaign data (v2), and legacy QA regression fixture |
 | `runs/` | Local run artifacts; excluded from version control |
 
 ## Inspiration and references
 
-AttentionOrg starts from Temporal's [order-fulfill demo](https://github.com/temporal-sa/temporal-order-fulfill-demo), which shows a durable order workflow with `approveOrder` Signals, approval timeout, and invalid orders. It follows Temporal's [Human-in-the-loop cookbook](https://docs.temporal.io/ai/cookbook/human-in-the-loop-python), [Event History](https://docs.temporal.io/encyclopedia/event-history/event-history-python), [Python message passing](https://docs.temporal.io/develop/python/message-passing), and [Replay testing](https://docs.temporal.io/develop/python/best-practices/testing-suite#how-to-replay-a-workflow-execution) patterns.
+AttentionOrg v3 starts from Temporal's official **Background Check reference application** ([`temporalio/background-checks`](https://github.com/temporalio/background-checks), Apache-2.0; [Learn overview](https://learn.temporal.io/examples/go/background-checks/)). It follows Temporal's [Human-in-the-loop cookbook](https://docs.temporal.io/ai/cookbook/human-in-the-loop-python), [Event History](https://docs.temporal.io/encyclopedia/event-history/event-history-python), [Python message passing](https://docs.temporal.io/develop/python/message-passing), and [Replay testing](https://docs.temporal.io/develop/python/best-practices/testing-suite#how-to-replay-a-workflow-execution) patterns.
 
-The attention-control layer is motivated by *Cognitive Homeostatic Agents* ([arXiv:2103.03359](https://arxiv.org/abs/2103.03359)), AGAO ([arXiv:2607.23678](https://arxiv.org/abs/2607.23678)), DACS ([arXiv:2604.07911](https://arxiv.org/abs/2604.07911)), and CoThinker ([arXiv:2506.06843](https://arxiv.org/abs/2506.06843)); no code from these projects is included.
+The attention-control layer is motivated by *Cognitive Homeostatic Agents* ([arXiv:2103.03359](https://arxiv.org/abs/2103.03359)), AGAO ([arXiv:2607.23678](https://arxiv.org/abs/2607.23678)), DACS ([arXiv:2604.07911](https://arxiv.org/abs/2604.07911)), and CoThinker ([arXiv:2506.06843](https://arxiv.org/abs/2506.06843)). v3's context scoping is additionally informed by Anthropic's *Effective context engineering for AI agents* ([link](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)), LangChain's *Context Engineering for Agents* ([link](https://www.langchain.com/blog/context-engineering-for-agents)), and Chroma's *Context Rot* report ([link](https://www.trychroma.com/research/context-rot)). No code or datasets from these projects are included.
 
 ## License and notices
 
-- Original source code and documentation are licensed under the **Apache License 2.0** — see [`LICENSE`](LICENSE).
-- Third-party dependencies, scenario/data references, and design references are attributed in [`NOTICE`](NOTICE).
-- Security reporting, data handling, and deployment guidance are in [`SECURITY.md`](SECURITY.md).
+- Original source code and documentation are licensed under the **Apache License 2.0** — see [LICENSE](LICENSE).
+- Third-party dependencies, the Background Check reference application, the order-fulfill demo, HotpotQA, and design references are attributed in [NOTICE](NOTICE).
+- Security reporting, data handling, and deployment guidance are in [SECURITY.md](SECURITY.md).
 - Temporal, DeepSeek, OpenAI, and other names are trademarks of their respective owners.
-
----
-
-**AttentionOrg** — a Temporal workflow for durable order release, with a controller that keeps attention within budget.

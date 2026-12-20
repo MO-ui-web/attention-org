@@ -36,6 +36,14 @@ class StepSpec:
         default_factory=lambda: ["summary", "evidence", "confidence"]
     )
     requires_answer: bool = False
+    # A step-level human gate. The step waits for a durable human approval
+    # before downstream work is activated (mid-workflow gates, e.g. candidate
+    # consent). The final step is also gated when the policy requires it.
+    requires_approval: bool = False
+    # Conditional activation: all entries must match the referenced upstream
+    # step's answer. Each entry is {"step": <ancestor step id>, "answer_in": [...]}.
+    # An empty list means the step always runs when its dependencies are ready.
+    run_if: list[dict[str, Any]] = field(default_factory=list)
     block_on_blocked_reason: bool = True
     prompt_profile: str = "full"
     compression_enabled: bool = True
@@ -101,6 +109,12 @@ class PolicySpec:
     budget_pressure_hard: float = 0.95
     budget_value_weight: float = 1.0
     budget_concurrency_cut: int = 1
+    # Compression worthiness floor: minimum upstream tokens, or a fraction of
+    # the attention budget, whichever is larger. The default keeps the v2
+    # behaviour (15%, 250-token floor); a task with compact structured handoffs
+    # can lower it deliberately in its policy.
+    compression_min_upstream_tokens: int = 250
+    compression_min_upstream_fraction: float = 0.15
     # Minimum estimated-token gain required before underfill expansion is used.
     expansion_min_gain_tokens: int = 20
     # Optional minimum confidence for a non-blocked answer (0 disables).
