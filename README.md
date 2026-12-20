@@ -1,178 +1,167 @@
 # AttentionOrg
 
-### Homeostatic attention control for durable multi-agent workflows
+### A Temporal workflow for durable order release — with role-specialized LLM steps and closed-loop attention control
 
-**Keep multi-agent LLM teams within budget, in rhythm, and auditable — even when the work spans human approvals, durable waits, and long-running state.**
+**AttentionOrg is a Temporal Python project.** It runs an 8-order release campaign inside a single durable `AttentionOrgWorkflow`: six role-specialized LLM steps process each order, a human approves or rejects the final release through Temporal Signals, and an unanswered approval expires through a durable Temporal timer. A deterministic attention controller runs inside the same Workflow, on top of Temporal's state and Event History.
 
-AttentionOrg is a Windows-local orchestration system that treats **organizational attention as a first-class, controllable resource**. It combines deterministic closed-loop control — context budgets, compression and expansion, focus/rest, wait-aware fairness, adaptive concurrency, quality and budget guards — with **Temporal's durable execution**. The result is a multi-role agent workflow that can pause for a human, expire cleanly, survive worker failures, and explain every action from a single ledger.
+Temporal is the execution backbone — not a side integration. Signals carry human decisions. Durable timers enforce approval deadlines. Event History is the source of truth. The Temporal Worker hosts the Workflow and Activities. Temporal's Replayer verifies that recovery is deterministic.
+
+On top of that runtime, AttentionOrg adds three things Temporal does not prescribe: **role-scoped attention budgets**, a **closed-loop homeostasis controller** (compression, focus/rest, fairness, concurrency, quality and budget guards), and **evidence gates** for LLM output (grounding, deterministic order rules, allowed answers, confidence, approval context).
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Temporal](https://img.shields.io/badge/Temporal-1.38-1F6FEB)
 ![Tests](https://img.shields.io/badge/tests-86%20passing-brightgreen)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
-> **In an 8-order release campaign:** peak attention load **−5.1%**, high-pressure calls **3 → 0**, and business outcomes held at **8/8** — while the controller executed **64 control actions**.
+> **8-order release campaign:** peak attention load **−5.1%**, high-pressure calls **3 → 0**, business outcomes held at **8/8**, and **64 control actions** executed by the controller.
 
 ---
 
-## Why AttentionOrg
+## Scope of v1.0.0
 
-Agent teams rarely fail because a single model call is too weak. They fail because **attention is allocated badly**:
+v1.0.0 is a complete vertical slice around **one Temporal workflow** and **one business process**: order release with human approval.
 
-- Upstream handoffs keep growing; context pressure climbs; critical steps decide at the edge of their budget.
-- One agent stays focused for too long without recovery, and judgment starts to drift.
-- High-priority work keeps cutting the queue; low-priority work waits indefinitely.
-- Human approvals, timeouts, and external waits span minutes or days — a single chat completion cannot hold that state.
-- When something goes wrong, there is a transcript, but no auditable record of **why** the system acted, what was waiting, or how to resume.
+It ships:
 
-AttentionOrg treats these as **control problems**, not prompt problems. It gives every role a budget, observes actual usage, and closes the loop across the workflow. Temporal supplies the durable substrate: signals, timers, state, retries, and replay.
+- **One Temporal Workflow** — `AttentionOrgWorkflow` in [`attention_org/workflows.py`](attention_org/workflows.py), plus three Activities, a Worker, a CLI launcher, and a human-signal CLI.
+- **One 6-role order-release plan** — `intake → payment_check / inventory_check / risk_check → supervisor → release → human approval`.
+- **One attention controller** — deterministic functions in [`attention_org/controller.py`](attention_org/controller.py), called by the Workflow; all control state is durable Workflow state.
+- **One evaluation campaign** — 8 orders, two conditions (`temporal_only` vs `attention_org`), same plan, prompts, model, data, human script, and Temporal runtime.
+- **Recovery demonstrations** — worker failure while an approval is pending, worker failure while inference is in flight, and deterministic Event History replay.
+- **86 automated tests** covering the Workflow state machine, controller, quality gates, order rules, and evaluation gates.
 
-## Inspiration
+The extension points are deliberate: add a plan, a policy, domain postconditions in [`rules.py`](attention_org/rules.py), or a provider adapter. The Temporal execution model and controller stay the same.
 
-AttentionOrg brings together three lines of work:
+## Temporal at the core
 
-1. **Durable execution and human-in-the-loop workflows.** Temporal's official [order-fulfill demo](https://github.com/temporal-sa/temporal-order-fulfill-demo) shows approval signals, expiry timeouts, and invalid-order handling in a durable workflow. The [Human-in-the-loop cookbook](https://docs.temporal.io/ai/cookbook/human-in-the-loop-python) and [Event History](https://docs.temporal.io/encyclopedia/event-history/event-history-python) provide the underlying message, timer, state, and replay primitives.
-2. **Homeostatic control.** *Cognitive Homeostatic Agents* ([arXiv:2103.03359](https://arxiv.org/abs/2103.03359)) frames attention and resource regulation as setpoint-driven feedback loops. AttentionOrg turns that idea into engineering: explicit thresholds and actuators for pressure, focus, fairness, concurrency, quality, and budget.
-3. **Multi-agent attention orchestration.** AGAO ([arXiv:2607.23678](https://arxiv.org/abs/2607.23678)) treats attention allocation as a runtime orchestration variable; DACS ([arXiv:2604.07911](https://arxiv.org/abs/2604.07911)) emphasizes role isolation and focused context; CoThinker ([arXiv:2506.06843](https://arxiv.org/abs/2506.06843)) motivates explicit budgets and communication restraint.
+AttentionOrg is built directly on the **Temporal Python SDK** (`temporalio==1.38.0`), Temporal CLI/Server, and Temporal's durable execution primitives.
 
-AttentionOrg's position is simple: **the orchestration layer should decide who gets how much attention, when.** The controller observes actual pressure, focus, and waiting; it compresses, expands, rests, schedules, and throttles. Temporal makes those decisions durable.
+| Temporal primitive | How AttentionOrg uses it | Where |
+|---|---|---|
+| **Workflow** | `AttentionOrgWorkflow` owns all orchestration state: tasks, steps, leases, fencing epochs, approvals, cooldowns, calibration, quality/budget state, and the ledger. Time comes from `workflow.time()`. | `attention_org/workflows.py` |
+| **Activities** | `run_agent_step` performs one model call; `compress_agent_context` performs one compression call; `write_run_artifacts` projects the final result. Activities do I/O; the Workflow makes decisions. | `attention_org/activities.py` |
+| **Signals** | `human_approval`, `human_interrupt`, `human_resume`, `human_note` — human decisions and interventions arrive as Temporal Signals and enter the same ledger. | `attention_org/workflows.py`, `human_cli.py` |
+| **Queries** | `get_pending_approvals` (approval context), `get_status` (workflow/controller state), `get_ledger`, `get_task_result`. | `attention_org/workflows.py`, `human_cli.py` |
+| **Durable timers** | `approval_timeout_seconds` sets `expires_at`; the Workflow waits on a Temporal timer. Cooldowns also use `workflow.wait_condition(timeout=...)` / workflow time. | `_next_timer_delay`, `_expire_pending_approvals` |
+| **Worker & Task Queue** | `python -m attention_org.worker` polls the task queue and hosts the Workflow and Activities; `start-temporal.ps1` runs a local Temporal dev server with SQLite and UI. | `attention_org/worker.py`, `scripts/start-temporal.ps1` |
+| **Event History & Replay** | Event History is the recovery source. Recovery demos kill the Worker, restart it, and replay the recorded histories with Temporal's `Replayer`. | `scripts/approval_recovery_demo.py`, `scripts/crash_replay_demo.py` |
+| **Retry & fencing** | Temporal-level Activity retry is capped at one attempt; the Workflow performs bounded retries and re-checks lease/fence before each attempt. Stale results are discarded, not applied. | `_run_lease`, `_stale_reason` |
+| **Client / CLI** | `start_workflow.py` starts a Workflow through the Temporal client; `human_cli.py` sends Signals and Queries to a running Workflow; `evaluation.py` runs both conditions inside a local Temporal environment. | `attention_org/start_workflow.py`, `human_cli.py`, `evaluation.py` |
 
-## What it does
+### Why this workflow needs Temporal
 
-| Conventional agent orchestration | AttentionOrg |
-|---|---|
-| One long prompt carries everything | Per-role budgets; minimal direct-dependency handoffs; compression/expansion on demand |
-| Fixed concurrency and fixed order | Adaptive concurrency and admission driven by predicted pressure and quality/budget stress |
-| Compression and rest by guesswork | Actual-usage calibration, pressure thresholds, and focus cooldowns — every action recorded |
-| Approval by polling or in-process sleep | Temporal Signal wake-up, durable timeout, and an explicit `expired` terminal state |
-| Hard to reconstruct why the system acted | Unified ledger for agent, controller, human, and system events, ordered by `seq` |
-| Retries and crashes duplicate work or lose state | Leases, fencing, bounded retries, and Event History replay |
+Order release is a **durable, human-gated process**, not a single prompt:
 
-## Core capabilities
+1. **It waits for a human.** The release recommendation must stop and wait for an approver. That wait may last seconds or hours and must survive process restarts. → Temporal **Signal** + Workflow state.
+2. **It expires cleanly.** If nobody answers, the order must become `expired` at a deadline — never auto-approved. → Temporal **durable timer** + deterministic Workflow decision.
+3. **It keeps per-order state.** Eight orders move through multiple steps concurrently, each with leases, budgets, and approvals. → one **Workflow** owning all state.
+4. **Failures must be safe.** Worker crashes, model errors, and retries must not double-apply a decision. → **Event History**, **fencing**, bounded retries, and **Replay**.
+5. **The process must be auditable.** We need to answer *why* an order was compressed, scheduled, paused, approved, or expired. → a single **ledger** whose events are produced by deterministic Workflow code and rebuilt on replay.
 
-### 1. Homeostatic attention control
+A prompt chain or a single chat completion has no durable timer, no Signal, no per-order state, no Worker boundary, and no replay. A custom script would have to rebuild a workflow engine around the problem. AttentionOrg uses Temporal for exactly these responsibilities, then layers attention control and quality gates on top.
 
-A deterministic controller in [`attention_org/controller.py`](attention_org/controller.py) — pure functions with no I/O, randomness, or wall-clock reads — closes the loop around every role:
+## How an order moves through the Workflow
 
-- **Organizational attention budget.** Each role/step declares `attention_budget_tokens`; context pressure is prompt tokens divided by that budget.
-- **Actual-usage calibration.** Every inference returns real prompt usage. Asymmetric EWMA calibration lifts estimates immediately on overshoot and smooths them downward; predicted pressure drives compression, admission, scoring, and concurrency.
-- **Compression and expansion.** When predicted pressure exceeds the high threshold, a compression lease pulls the target step back into the safe band. When load is low and the plan allows it, expansion can supply additional upstream fields.
-- **Focus and recovery.** A rolling focus window and streak trigger cooldowns; the rest duration scales with the severity of overshoot.
-- **Wait-aware fairness.** Capable candidates receive fairness weight after a grace period; candidates waiting past the guarantee threshold enter the next-available-slot priority set.
-- **Adaptive concurrency.** Active pressure, quality stress, and budget stress can reduce the effective concurrency limit and restore it when conditions clear. In-flight calls are never preempted.
-- **Quality guard.** A rise in recent validation/execution failure rate tightens the compression threshold early and reduces concurrency.
-- **Token budget guard.** Optional run-level token budgets support tiered admission control (`tight` / `exhausted`) to keep total consumption under control.
+```mermaid
+flowchart LR
+    H["Human approver / operator"] -- "Temporal Signals" --> CLI["human_cli"]
+    CLI -- "Signal / Query" --> W
 
-Every control action is derived from explicit state and written to the workflow ledger. Nothing is hidden in a prompt.
+    subgraph T["Temporal Worker + durable Workflow"]
+        W["AttentionOrgWorkflow<br/>tasks · steps · leases · approvals · ledger"]
+        W -- "Activity: run_agent_step" --> M["DeepSeek / pluggable LLM"]
+        W -- "Activity: compress_agent_context" --> M
+        W -- "Activity: write_run_artifacts" --> A[("runs/&lt;run-id&gt;")]
+    end
 
-### 2. Temporal durable execution
+    C["controller.py<br/>pure functions"] -.-> W
+    V["validation.py · rules.py<br/>evidence + order rules"] -.-> W
+```
 
-A single `AttentionOrgWorkflow` owns all orchestration state: tasks, steps, leases, fencing epochs, cooldowns, approvals, calibration, quality and budget state, and the ledger.
+The plan is a small DAG per order:
 
-- **Activities stay thin.** Model calls and artifact writes run as Activities; Temporal-level retry is fixed at one attempt, while the workflow performs its own bounded retry loop and re-checks lease and fence before every attempt.
-- **Human input is first-class.** Four signals share one validated dispatch path:
-  - `human_approval` — approve or reject a pending final output;
-  - `human_interrupt` — pause a task, revoke its lease, fence stale results;
-  - `human_resume` — requires the current `pause_epoch`; stale or missing epochs are ignored;
-  - `human_note` — an audit-only note stored in the ledger.
-- **Approval expiry is durable.** `approval_timeout_seconds` sets an `expires_at`; the workflow waits on a Temporal timer. If no decision arrives, the approval expires and the task enters `expired` — never auto-approved. Approvals carry confidence, evidence, open questions, low-confidence flag, and expiry context for the reviewer.
-- **Approval deadline is enforced at the handler.** A signal arriving at or after `expires_at` does not become a human decision; it is recorded as a late signal and the approval expires.
-- **Crash recovery is tested.** Fault-injection demos kill the worker while an approval is pending, while inference is in flight, and while the worker is down past an approval deadline; restarted workers recover pending state, complete or expire correctly, and replay Event History deterministically.
+| Step | Role sees | Produces | Enforced by the Workflow |
+|---|---|---|---|
+| `intake` | Order record + stock record | Order facts | Six-field output contract |
+| `payment_check` | Order + payment policy + intake handoff | `pass` / `fail` | `allowed_answers`, verbatim grounding, `order_payment` postcondition |
+| `inventory_check` | Order + stock record + fulfillment policy + intake handoff | `sufficient` / `insufficient` | `allowed_answers`, grounding, `order_inventory` postcondition |
+| `risk_check` | Order + risk policy + intake handoff | `standard` / `high_value` | `allowed_answers`, grounding, `order_risk` postcondition |
+| `supervisor` | All six records + three reviewer handoffs | `approve` / `reject` | `allowed_answers`, grounding, `order_supervisor_consistency` postcondition |
+| `release` | Supervisor handoff only | Final `approve` / `reject` | Answer must be supported upstream; evidence must be a subset of supervisor evidence |
+| **Human approval** | Approval context: recommendation, confidence, evidence, open questions, low-confidence flag, `expires_at` | `approved` / `rejected` / timed out | Temporal **Signal** or **durable timer**; terminal `completed` / `rejected` / `expired` |
 
-### 3. Evidence-oriented quality gates
+### The approval path is pure Temporal
 
-Model output is treated as untrusted until it passes the workflow's checks:
+1. `release` passes validation. The Workflow sets the task to `awaiting_approval`, creates an `ApprovalRequest` with `expires_at = now + approval_timeout_seconds`, and records `human_notification`.
+2. The Workflow calls `workflow.wait_condition(...)` with a timeout derived from the approval deadline (or cooldown, whichever is earlier). No process sleeps; the Worker is free.
+3. `python -m attention_org.human_cli approvals --workflow-id ...` sends a **Query** (`get_pending_approvals`) and prints the approval context.
+4. `... approve` / `... reject` sends a **Signal** (`human_approval`) with an `approval_id`. The Workflow validates the approval, records `human_approval`, and finishes `completed` or `rejected`.
+5. If no Signal arrives before `expires_at`, the **durable timer** fires. The Workflow records `approval_expired`, sets the task to `expired`, and keeps the release recommendation in the step output for audit. Late Signals are rejected and recorded with `late_signal_actor`.
+6. Worker failure while the approval is pending does not lose the approval. The pending request and `expires_at` are Workflow state in Event History; after restart the Workflow still shows the same approval, and the approver can approve or let it expire.
 
-- **Output contract.** Exactly six fields with strict size caps; unexpected keys are rejected; a `finish_reason` other than `stop`/`end_turn` is treated as truncation and routed to repair.
-- **Exact decision tokens.** `allowed_answers` enforces values such as `approve`/`reject` or `pass`/`fail`.
-- **Deterministic postconditions.** [`rules.py`](attention_org/rules.py) recomputes order payment, inventory, risk, and supervisor consistency from visible records and policy. A model answer that conflicts with the rules is rejected.
-- **Evidence grounding.**
-  - Raw paragraph quotations must appear verbatim in a visible paragraph.
-  - Upstream citations must come from a direct dependency's rendered handoff, or be a reference containing that step's answer token.
-  - The final step's evidence must be a subset of its direct upstream evidence, and its answer must be supported by upstream answer/evidence.
-- **Confidence and approval context.** Low-confidence answers must state open questions or a blocker; answers below `min_answer_confidence` are rejected; approvals expose `confidence`, `evidence`, `open_questions`, `low_confidence`, and `expires_at`.
-- **Activation gate.** Evaluation verifies policy parity between conditions, zero controller actions in the baseline, positive controller actions in the homeostatic condition, complete human decisions, and expired timeout orders in both conditions. An invalid real-provider run exits non-zero.
+The exact same human path exists for `human_interrupt` (pause + revoke lease), `human_resume` (requires the current `pause_epoch`), and `human_note` (audit-only ledger note).
 
-### 4. Unified human–agent ledger and observability
+### The failure path is also Temporal
 
-- Every lease grant, compression, expansion, cooldown, concurrency change, fairness boost, quality/budget guard, approval, expiry, retry, discard, completion, and failure is written to one `ledger.jsonl`.
-- `steps.jsonl` retains prompts, call logs, usage, estimated/predicted/actual pressure, compression/expansion state, and approval context; `metrics` summarizes control-loop activity and quality signals.
-- Humans, agents, the controller, and the system share one event model, so the record can answer: *Why was this step compressed? Which lease was revoked? When did this approval expire? Why did this retry happen?*
+- Each model call is a lease-bound **Activity** attempt. The Activity is retried by the Workflow loop, not silently by the SDK (`RetryPolicy(maximum_attempts=1)`); before every retry the Workflow re-checks lease state and fencing.
+- A revoked or superseded lease produces a stale result. The Workflow discards it (`lease_result_discarded` / `lease_error_discarded`), never applies it, and requeues the step.
+- Every failed attempt is recorded (`lease_attempt_failed` + call log) so retries are auditable.
+- Crash recovery is demonstrated in two places:
+  - **Approval pending:** kill the Worker → restart → the same pending approval survives → approve to `completed`, let it expire, or stay down past the deadline and still see `expired` on recovery; all Event Histories replay.
+  - **Inference in flight:** kill the Worker during a model call → restart → the lease is recovered and the Workflow completes; Replayer succeeds.
 
-## Attention control in action
+## The attention controller: what AttentionOrg adds to Temporal
 
-The evaluation is an **8-order release campaign** built on the order-approval, timeout, and invalid-order mechanics of Temporal's official order-fulfill demo. Each order carries six inputs: order record, stock record, payment policy, fulfillment policy, risk policy, and approval policy. Both conditions share the same plan, prompts, model (`deepseek-flash`), data, human script, and Temporal runtime:
+Temporal owns **durability**; AttentionOrg's controller owns **how much attention each role gets, and when**. The controller is deterministic: pure functions in [`controller.py`](attention_org/controller.py), driven by `workflow.time()` and durable Workflow fields. It runs inside the Workflow, so every control decision is replayable and written to the same ledger.
 
-- `temporal_only` — the same durable workflow without the attention controller.
-- `attention_org` — the same workflow with the homeostatic controller enabled.
+| Control loop | What it observes | What it does | Ledger event(s) |
+|---|---|---|---|
+| **Pressure + actual usage** | Estimated pressure; actual `prompt_tokens / attention_budget_tokens` from each inference | Asymmetric EWMA calibration; predicted pressure; drives compression, admission, scoring, concurrency | `lease_granted`, `pressure_overshoot` |
+| **Context compression** | Predicted pressure > high threshold | Compression Activity; re-estimates target step; rejects if no gain | `context_compressed`, `context_compression_rejected`, `compression_failed` |
+| **Context expansion** | Predicted pressure < low threshold and plan allows it | Adds permitted upstream fields within high threshold and minimum gain | `context_expanded`, `context_expansion_skipped` |
+| **Focus / rest** | Rolling focus fraction and focus streak | Cooldown after sustained focus; rest scales with overshoot | `cooldown_started` |
+| **Fairness** | Candidate wait time | Wait-aware boost after grace; next-available-slot priority after guarantee | `fairness_boost_applied`, `fairness_guaranteed` |
+| **Adaptive concurrency** | Active predicted pressure, quality stress, budget stress | Downshift/restore the effective concurrency limit; never preempts in-flight calls | `concurrency_limit_changed` |
+| **Quality guard** | Recent validation/execution failure rate | Tightens compression threshold and reduces concurrency | `quality_guard_engaged/released` |
+| **Token budget guard** | Actual spent + in-flight reservation + next lease projection | `tight` / `exhausted` admission control; blocks new work when exhausted | `budget_guard_changed`, `budget_admission_denied` |
+| **Human gate** | Approval Signals and durable timer | Approve, reject, expire, pause, resume | `human_approval`, `approval_expired`, `human_interrupt`, `human_resume` |
 
-### Attention load
+All controller state is part of the Workflow, so Temporal replay reconstructs the same control decisions. All controller actions are captured in `ledger.jsonl` and summarized in `metrics.loops`.
 
-Organizational attention load is measured as **actual context pressure**: prompt tokens divided by the role's attention budget.
+### What changed in the campaign
+
+The campaign runs the same Temporal Workflow, same plan, same prompts, same model (`deepseek-flash`), same data, and same scripted human decisions under two policies. The only difference is `controller_mode`:
+
+- `temporal_only` — fixed scheduling and fixed concurrency; no attention controller.
+- `attention_org` — the homeostatic controller is enabled.
+
+**Attention load** is actual context pressure: prompt tokens divided by the role's attention budget.
 
 | Metric | temporal_only | attention_org | Change |
 |---|---:|---:|---:|
 | Peak actual context pressure | 0.734 | **0.697** | **−5.1%** |
 | Mean actual context pressure | 0.631 | **0.601** | **−4.7%** |
-| Calls above high threshold (0.70) | 3 | **0** | **Eliminated** |
-| Calls above hard threshold (0.80) | 0 | 0 | Held at zero |
+| Calls above the 0.70 high threshold | 3 | **0** | **Eliminated** |
+| Calls above the 0.80 hard threshold | 0 | 0 | Held at zero |
 
-Compression brought predicted pressure for the target step from roughly 0.70–0.79 to 0.54–0.57; actual pressure after compression was roughly 0.47–0.52.
+The controller executed **64 control actions** in this campaign:
 
-### Control actions executed
-
-In this campaign, `attention_org` executed **64 control actions**:
-
-| Control action | Count | Notes |
+| Action | Count | Notes |
 |---|---:|---|
-| Context compressions | **8** | All on the supervisor step; predicted pressure moved below the high threshold |
-| Concurrency-limit adjustments | **8** | 4 downshifts and 4 recoveries |
-| Focus cooldowns | **5** | Release pressure and restore attention rhythm |
+| Context compressions | **8** | All on the supervisor step; target predicted pressure moved from ~0.70–0.79 to ~0.54–0.57; actual pressure after compression ~0.47–0.52 |
+| Concurrency-limit adjustments | **8** | 4 downshifts + 4 recoveries |
+| Focus cooldowns | **5** | Restores attention rhythm after sustained focus |
 | Fairness boosts | **35** | Wait-aware weighting after grace |
-| Fairness guarantee grants | **8** | Priority for the next available slot after reaching the guarantee |
-| Calibration samples (feedback) | **48** | Actual-vs-estimated feedback driving subsequent predictions; not counted in the 64 actions |
+| Fairness guarantee grants | **8** | Priority for the next available slot |
+| Calibration samples | **48** | Actual-vs-estimated feedback (not counted in the 64 actions) |
 
-Business outcomes were preserved: both conditions produced **8/8 correct recommendations and 8/8 expected outcomes** — 4 completed, 3 rejected, 1 expired. Seven human approve/reject signals and one 10-second durable approval expiry (ORD-1003) occurred in each condition.
+The business result is unchanged: both conditions return **8/8 correct release recommendations** and **8/8 expected outcomes** — 4 `completed`, 3 `rejected`, 1 `expired`. Each condition records 7 human approve/reject Signals and one durable 10-second approval expiry (ORD-1003).
 
-> Raw run artifacts live under `runs/` and are excluded from version control by default.
-
-## Architecture
-
-```mermaid
-flowchart TB
-    H["Human operator / approver"] -- "approve · reject · interrupt · resume · note" --> CLI["human_cli / scripted human"]
-    CLI -- "Temporal Signal / Query" --> W
-
-    subgraph T["Temporal durable execution"]
-        W["AttentionOrgWorkflow<br/>state · controller · approvals · ledger"]
-        W -- "run_agent_step" --> P["Provider<br/>DeepSeek / pluggable"]
-        W -- "compress_agent_context" --> P
-        W -- "write_run_artifacts" --> A[("runs/&lt;run-id&gt;<br/>result · ledger · steps · metadata")]
-    end
-
-    P --> M["LLM API"]
-    C["controller.py<br/>pure functions"] -.-> W
-    R["rules.py · validation.py"] -.-> W
-```
-
-### The release workflow
-
-```text
-intake
-  └─ payment_check ─┐
-     inventory_check ├─ supervisor ─ release ─ human approval ─ completed / rejected
-     risk_check ─────┘                         └─ durable timeout ─ expired
-```
-
-- `intake` reads the order and stock records.
-- `payment_check`, `inventory_check`, and `risk_check` each receive the minimal records and policies they need, emit exact decision tokens, and satisfy deterministic postconditions.
-- `supervisor` sees all six records plus the three checks, and recommends `approve` or `reject`.
-- `release` depends solely on the supervisor handoff; its answer and evidence must be supported upstream.
-- Human approval, rejection, or durable expiry determines the terminal state. Every step writes to the same ledger.
+This is the core claim of the project: **inside a real Temporal workflow, the attention controller lowers organizational attention load while preserving the business outcome and keeping every action auditable and replayable.**
 
 ## Quickstart
 
-**Requirements:** Windows, Python 3.12, PowerShell. The Temporal CLI is downloaded automatically into `.temporal-cli/` by the Python SDK.
+**Stack:** Windows, Python 3.12, PowerShell, Temporal Python SDK 1.38, Temporal CLI 1.11 / local dev server 1.33.
 
 ### 1. Install
 
@@ -182,50 +171,68 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe scripts\bootstrap_temporal_cli.py
 ```
 
-### 2. Configure the model key
+`bootstrap_temporal_cli.py` triggers the Python SDK's download of the Temporal CLI into `.temporal-cli/`.
 
-The DeepSeek key is read from the environment and never stored in the repository.
+### 2. Configure the model key
 
 ```powershell
 $env:DEEPSEEK_API_KEY = '<your-deepseek-api-key>'
 
-# Optional: persist for new processes via the Windows user environment
+# Optional: persist for new processes
 [Environment]::SetEnvironmentVariable('DEEPSEEK_API_KEY', '<your-deepseek-api-key>', 'User')
 ```
 
-### 3. Run the release campaign
+The key is read from the environment; it is never written to the repository.
 
-One command starts a local Temporal environment, the worker, and the scripted human reviewer, then writes the full evidence directory:
+### 3. Run the Temporal campaign
+
+One command starts a local Temporal environment, a Worker, and the scripted human approver, then runs both conditions:
 
 ```powershell
 .\scripts\run-eval.ps1 -Provider deepseek -RunId eval-local
 ```
 
-Output lands in `runs/eval-local/`: `eval_report.md`, `eval_summary.json`, and per-condition `result.json`, `ledger.jsonl`, `steps.jsonl`, and `metadata.json`. The command prints the activation-gate result; an invalid real-provider run exits non-zero.
+Outputs under `runs/eval-local/`:
 
-### 4. Drive human approvals interactively
+- `eval_report.md`, `eval_summary.json`
+- `temporal_only/` and `attention_org/`: `result.json`, `ledger.jsonl`, `steps.jsonl`, `metadata.json`
 
-To act as the approver yourself, start Temporal and the worker in separate terminals:
+The command prints the activation-gate result. Raw runs are excluded from git; event histories from the recovery demos are written under their run directories.
+
+### 4. Run Temporal and drive approvals yourself
+
+Start Temporal and the Worker in separate terminals:
 
 ```powershell
-# Terminal 1 — local Temporal (UI at http://localhost:8233)
+# Terminal 1: local Temporal dev server; UI at http://localhost:8233
 .\scripts\start-temporal.ps1
 
-# Terminal 2 — worker
+# Terminal 2: Temporal Worker on the task queue
 .\scripts\run-worker.ps1
 
-# Terminal 3 — start a campaign with a longer approval window
+# Terminal 3: start an order-release Workflow (long approval window for manual review)
 .\.venv\Scripts\python.exe -m attention_org.start_workflow --run-id order-demo --approval-timeout-seconds 120
+```
 
-# Inspect pending approvals (confidence, evidence, open questions, expires_at)
+Now inspect the Workflow in two ways:
+
+```powershell
+# Temporal UI: open http://localhost:8233 and select workflow attention-org-order-demo
+# Temporal CLI (optional): show Event History
+.\.temporal-cli\temporal-sdk-python-1.38.0.exe workflow show --workflow-id attention-org-order-demo
+
+# Query pending approvals through the human CLI
 .\.venv\Scripts\python.exe -m attention_org.human_cli approvals --workflow-id attention-org-order-demo
+```
 
-# Approve or reject
+Approve or reject:
+
+```powershell
 .\.venv\Scripts\python.exe -m attention_org.human_cli approve --workflow-id attention-org-order-demo --approval-id approval-0001 --note "approved" --actor local-user
 .\.venv\Scripts\python.exe -m attention_org.human_cli reject  --workflow-id attention-org-order-demo --approval-id approval-0001 --note "not approved" --actor local-user
 ```
 
-Other human actions:
+Other human Signals:
 
 ```powershell
 .\.venv\Scripts\python.exe -m attention_org.human_cli interrupt --workflow-id attention-org-order-demo --work-id ORD-1001 --reason "needs review"
@@ -233,59 +240,75 @@ Other human actions:
 .\.venv\Scripts\python.exe -m attention_org.human_cli note --workflow-id attention-org-order-demo --work-id ORD-1001 --text "checking with finance"
 ```
 
-`resume` requires the current `pause_epoch`; when omitted, the CLI queries the current value and sends it.
+`resume` requires the current `pause_epoch`; when omitted, the CLI queries it and sends it.
 
-### 5. Tests and recovery demos
+### 5. Tests and recovery demonstrations
 
 ```powershell
 # 86 automated tests
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
-# Worker failure while an approval is pending: kill, restart, approve/expire, replay
+# Temporal recovery: worker killed while an approval is pending
+# Cases: approve after restart, expire after restart, expire while worker is down past deadline
 .\.venv\Scripts\python.exe scripts\approval_recovery_demo.py --run-id approval-recovery-local
 
-# Worker failure while inference is in flight: crash, recover, replay
+# Temporal recovery: worker killed while inference is in flight
 .\.venv\Scripts\python.exe scripts\crash_replay_demo.py --run-id crash-replay-local
 ```
 
-### 6. Pre-release check
+Both demos write Event Histories and evidence JSON under their run directories; all recorded histories are replayed with Temporal's `Replayer`.
+
+### 6. Pre-release hygiene
 
 ```powershell
-# Hygiene scan: personal paths, credential patterns, policy parity, scenario provenance
 .\.venv\Scripts\python.exe scripts\release_check.py
 ```
 
-Raw run artifacts contain prompts, model outputs, and local paths. They are excluded by `.gitignore`; see [`SECURITY.md`](SECURITY.md) before sharing any artifact.
+Checks personal paths, credential patterns, policy parity, and scenario provenance across publishable files.
 
 ## Verification
 
-| Verification | Result |
+| Temporal / system behavior | Verification |
 |---|---|
-| Automated tests | **86 passing** — controller, plan, validation, quality gates, rules, workflow, evaluation gates, input validation |
-| Release campaign | Activation gate **VALID**; both conditions **8/8** recommendations and **8/8** expected outcomes; peak attention load **−5.1%**; high-pressure calls **3 → 0** |
-| Approval-pending worker failure | 3 scenarios, **6/6** checks passed; all 3 Event Histories replayed successfully |
-| Inference-lease crash/replay | 4 checks passed: workflow completed, lease survived, single lease, Replayer succeeded |
-| Human approval and expiry | 7 human signals + 1 durable 10s expiry per condition; `approval_expired` and `expired` terminal states correct |
-| Evidence and answer quality | Verbatim grounding, upstream citation checks, final-evidence subset, deterministic order postconditions; 0 validation failures in the campaign |
+| Workflow state, signals, timers | Both conditions complete 8/8 recommendations and 8/8 expected outcomes; 7 human Signals + 1 durable 10s expiry per condition; `approval_expired` and `expired` terminal states correct |
+| Manual approval path | `get_pending_approvals` exposes recommendation, confidence, evidence, open questions, low-confidence flag, and `expires_at`; approve/reject transitions to `completed`/`rejected` |
+| Approval-pending worker failure | 3 scenarios, **6/6** checks passed: pending approval survives two worker restarts; approve-after-restart completes; expire-after-restart expires; worker down past deadline still expires; all 3 Event Histories replay |
+| Inference-lease crash/replay | 4 checks passed: Workflow completed, lease survived worker crash, single lease, Replayer succeeded |
+| Evidence and answer quality | 0 output/evidence validation failures in the campaign; grounding, upstream citations, final-evidence subset, allowed answers, and order postconditions enforced |
+| Evaluation validity | Activation gate checks policy parity, zero baseline controller actions, positive controller actions, complete human Signals, and timeout expiry in both conditions |
+| Automated tests | **86 passing** — controller, plan, validation, quality gates, order rules, Workflow, evaluation gates, input validation |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| [`attention_org/`](attention_org) | Workflow, controller, validation, rules, prompts, providers, evaluation, CLIs, and worker |
-| [`plans/`](plans) | Order-release plan and the two matched policies (`temporal_only` / `attention_org`) |
-| [`scripts/`](scripts) | One-command evaluation, Temporal launcher, recovery demos, release check |
-| [`tests/`](tests) | 86 automated tests covering controller, validation, quality gates, workflow, and evaluation gates |
-| [`data/`](data) | 8-order campaign data and the legacy QA regression fixture |
-| [`runs/`](runs) | Local evaluation artifacts; excluded from version control |
+| [`attention_org/workflows.py`](attention_org/workflows.py) | `AttentionOrgWorkflow`: durable state, Signals, Queries, timers, controller integration, ledger |
+| [`attention_org/activities.py`](attention_org/activities.py) | Temporal Activities: model step, compression, artifact write |
+| [`attention_org/worker.py`](attention_org/worker.py) · [`start_workflow.py`](attention_org/start_workflow.py) | Temporal Worker and Workflow launcher |
+| [`attention_org/human_cli.py`](attention_org/human_cli.py) | Signal/Query CLI for human approval, interrupt, resume, note |
+| [`attention_org/controller.py`](attention_org/controller.py) | Pure homeostatic control functions |
+| [`attention_org/rules.py`](attention_org/rules.py) · [`validation.py`](attention_org/validation.py) | Deterministic order postconditions and evidence/output gates |
+| [`attention_org/prompts.py`](attention_org/prompts.py) · [`providers.py`](attention_org/providers.py) | Minimal-handoff prompts; DeepSeek and mock providers |
+| [`attention_org/evaluation.py`](attention_org/evaluation.py) | Two-condition Temporal campaign, activation gate, report generation |
+| [`plans/`](plans) | Order-release plan and matched policies (`temporal_only` / `attention_org`) |
+| [`scripts/`](scripts) | Temporal launcher, worker, evaluation, recovery demos, release check |
+| [`tests/`](tests) | 86 automated tests |
+| [`data/`](data) | 8-order campaign data and legacy QA regression fixture |
+| `runs/` | Local run artifacts; excluded from version control |
+
+## Inspiration and references
+
+AttentionOrg starts from Temporal's [order-fulfill demo](https://github.com/temporal-sa/temporal-order-fulfill-demo), which shows a durable order workflow with `approveOrder` Signals, approval timeout, and invalid orders. It follows Temporal's [Human-in-the-loop cookbook](https://docs.temporal.io/ai/cookbook/human-in-the-loop-python), [Event History](https://docs.temporal.io/encyclopedia/event-history/event-history-python), [Python message passing](https://docs.temporal.io/develop/python/message-passing), and [Replay testing](https://docs.temporal.io/develop/python/best-practices/testing-suite#how-to-replay-a-workflow-execution) patterns.
+
+The attention-control layer is motivated by *Cognitive Homeostatic Agents* ([arXiv:2103.03359](https://arxiv.org/abs/2103.03359)), AGAO ([arXiv:2607.23678](https://arxiv.org/abs/2607.23678)), DACS ([arXiv:2604.07911](https://arxiv.org/abs/2604.07911)), and CoThinker ([arXiv:2506.06843](https://arxiv.org/abs/2506.06843)); no code from these projects is included.
 
 ## License and notices
 
-- Original source code and documentation are released under the **Apache License 2.0** — see [`LICENSE`](LICENSE).
-- Third-party dependencies, scenario/data references, and design references are attributed in [`NOTICE`](NOTICE). Third-party materials retain their own terms.
+- Original source code and documentation are licensed under the **Apache License 2.0** — see [`LICENSE`](LICENSE).
+- Third-party dependencies, scenario/data references, and design references are attributed in [`NOTICE`](NOTICE).
 - Security reporting, data handling, and deployment guidance are in [`SECURITY.md`](SECURITY.md).
 - Temporal, DeepSeek, OpenAI, and other names are trademarks of their respective owners.
 
 ---
 
-**AttentionOrg** — give your agent organization a budget, a rhythm, a human approval path, and a way back from failure.
+**AttentionOrg** — a Temporal workflow for durable order release, with a controller that keeps attention within budget.
