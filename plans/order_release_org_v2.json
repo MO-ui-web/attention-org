@@ -1,0 +1,238 @@
+{
+  "name": "order_release_org_v2",
+  "description": "Order-release organization v2: lean prompt contracts and a lower attention high-water setpoint; intake, payment, inventory, and risk checks feed a supervisor recommendation; a release writer copies it to a human approval gate. Every release recommendation is human-approved; approval signals and the durable expiry timer are Temporal workflow state.",
+  "final_step_id": "release",
+  "agents": [
+    {
+      "id": "intake",
+      "display_name": "Order Intake Clerk",
+      "role_prompt": "You are the Order Intake Clerk. Read the order record and stock record. Extract exact order facts: order ID, each item's quantity, order total, card expiration, and available stock for each item. Do not recommend approve or reject. Cite P1 and P2 for extracted facts.",
+      "attention_budget_tokens": 2000,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "payment",
+      "display_name": "Payment Reviewer",
+      "role_prompt": "You are the Payment Reviewer. Apply the payment policy to the card expiration in the order record. Return answer exactly 'pass' or 'fail'. Cite the order record and payment policy.",
+      "attention_budget_tokens": 1750,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "inventory",
+      "display_name": "Inventory Reviewer",
+      "role_prompt": "You are the Inventory Reviewer. Compare every requested item quantity with the stock record and apply the fulfillment policy. Return answer exactly 'sufficient' or 'insufficient'. Cite the stock record and fulfillment policy.",
+      "attention_budget_tokens": 1850,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "risk",
+      "display_name": "Risk Reviewer",
+      "role_prompt": "You are the Risk Reviewer. Apply the risk policy to the order total. Return answer exactly 'standard' or 'high_value'. Cite the order record and risk policy. High value alone is not a rejection reason.",
+      "attention_budget_tokens": 1750,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "supervisor",
+      "display_name": "Order Supervisor",
+      "role_prompt": "You are the Order Supervisor. Apply the payment, inventory, and risk policies and the three reviewer handoffs to recommend release. Recommend approve only when payment is pass and inventory is sufficient; otherwise recommend reject. High value alone is not a rejection reason.",
+      "attention_budget_tokens": 3700,
+      "max_focus_seconds": 18.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "release",
+      "display_name": "Release Writer",
+      "role_prompt": "You are the Release Writer. Use only the supervisor handoff. Copy the supervisor's release recommendation exactly as answer ('approve' or 'reject'), preserve the evidence, and do not add facts. A human approver makes the final release decision after your recommendation.",
+      "attention_budget_tokens": 2600,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    }
+  ],
+  "steps": [
+    {
+      "id": "intake",
+      "role": "intake",
+      "depends_on": [],
+      "instruction": "Read P1 (order record) and P2 (stock record). Extract the order ID, each requested item's quantity, order total, card expiration, and available stock for each item. Do not recommend approve or reject. Cite P1/P2. Leave answer null.",
+      "paragraph_indices": [
+        0,
+        1
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": false,
+      "upstream_fields": [],
+      "requires_answer": false,
+      "block_on_blocked_reason": true,
+      "compression_enabled": false,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean"
+    },
+    {
+      "id": "payment_check",
+      "role": "payment",
+      "depends_on": [
+        "intake"
+      ],
+      "instruction": "Apply the payment policy in P3 to the card expiration in P1 and the intake summary. Return answer exactly 'pass' or 'fail'. Cite P1 and P3.",
+      "paragraph_indices": [
+        0,
+        2
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": false,
+      "upstream_fields": [
+        "summary"
+      ],
+      "expansion_fields": [
+        "evidence",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "allowed_answers": [
+        "pass",
+        "fail"
+      ],
+      "postcondition": "order_payment",
+      "prompt_profile": "lean"
+    },
+    {
+      "id": "inventory_check",
+      "role": "inventory",
+      "depends_on": [
+        "intake"
+      ],
+      "instruction": "Apply the fulfillment policy in P4 to every requested quantity in P1 against the stock record in P2 and the intake summary. Return answer exactly 'sufficient' or 'insufficient'. Cite P2 and P4.",
+      "paragraph_indices": [
+        0,
+        1,
+        3
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": false,
+      "upstream_fields": [
+        "summary"
+      ],
+      "expansion_fields": [
+        "evidence",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "allowed_answers": [
+        "sufficient",
+        "insufficient"
+      ],
+      "postcondition": "order_inventory",
+      "prompt_profile": "lean"
+    },
+    {
+      "id": "risk_check",
+      "role": "risk",
+      "depends_on": [
+        "intake"
+      ],
+      "instruction": "Apply the risk policy in P5 to the order total in P1 and the intake summary. Return answer exactly 'standard' or 'high_value'. Cite P1 and P5. Do not reject an order for high value alone.",
+      "paragraph_indices": [
+        0,
+        4
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": false,
+      "upstream_fields": [
+        "summary"
+      ],
+      "expansion_fields": [
+        "evidence",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "allowed_answers": [
+        "standard",
+        "high_value"
+      ],
+      "postcondition": "order_risk",
+      "prompt_profile": "lean"
+    },
+    {
+      "id": "supervisor",
+      "role": "supervisor",
+      "depends_on": [
+        "intake",
+        "payment_check",
+        "inventory_check",
+        "risk_check"
+      ],
+      "instruction": "Using all six records/policies and the three reviewer handoffs (payment, inventory, risk), recommend release. Return answer exactly 'approve' only if payment_check is 'pass' and inventory_check is 'sufficient'; otherwise return 'reject'. High value alone is not a rejection reason. Cite the check handoffs and the relevant policies.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": true,
+      "include_paragraph_titles": false,
+      "upstream_fields": [
+        "summary",
+        "evidence",
+        "confidence",
+        "answer"
+      ],
+      "expansion_fields": [
+        "open_questions"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 150.0,
+      "max_attempts": 2,
+      "allowed_answers": [
+        "approve",
+        "reject"
+      ],
+      "postcondition": "order_supervisor_consistency",
+      "prompt_profile": "full"
+    },
+    {
+      "id": "release",
+      "role": "release",
+      "depends_on": [
+        "supervisor"
+      ],
+      "instruction": "Use only the supervisor handoff. Copy the supervisor's recommendation exactly as answer ('approve' or 'reject'); preserve the supervisor's evidence items exactly (same claim, quote, and source) and add no new evidence or facts. Do not cite the supervisor itself as an evidence source. A human approver decides release after this recommendation.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": false,
+      "upstream_fields": [
+        "summary",
+        "evidence",
+        "confidence",
+        "answer"
+      ],
+      "expansion_fields": [
+        "open_questions"
+      ],
+      "requires_answer": true,
+      "answer_must_be_supported": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "allowed_answers": [
+        "approve",
+        "reject"
+      ],
+      "prompt_profile": "lean"
+    }
+  ]
+}

@@ -148,6 +148,13 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(
             compression_is_worthwhile(upstream_tokens=600, attention_budget_tokens=2000)
         )
+        # v2: supervisor medium-sized handoffs (15% of budget) become compressible.
+        self.assertTrue(
+            compression_is_worthwhile(upstream_tokens=660, attention_budget_tokens=3700)
+        )
+        self.assertFalse(
+            compression_is_worthwhile(upstream_tokens=500, attention_budget_tokens=3700)
+        )
         self.assertFalse(
             compression_saved_enough(
                 before_tokens=1000, after_tokens=950, attention_budget_tokens=2000

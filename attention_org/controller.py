@@ -305,7 +305,10 @@ def compression_is_worthwhile(
 
     if attention_budget_tokens <= 0 or upstream_tokens <= 0:
         return False
-    return upstream_tokens >= max(250, int(attention_budget_tokens * 0.20))
+    # v2: 15% of budget instead of 20% so a supervisor with medium-sized
+    # reviewer handoffs still gets compressed; 250-token floor still protects
+    # against compressing tiny handoffs.
+    return upstream_tokens >= max(250, int(attention_budget_tokens * 0.15))
 
 
 def compression_saved_enough(

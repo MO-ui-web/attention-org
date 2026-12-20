@@ -267,6 +267,10 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
             raise PlanError(f"step {step.id} include_paragraph_titles must be boolean")
         if not isinstance(step.compression_enabled, bool):
             raise PlanError(f"step {step.id} compression_enabled must be boolean")
+        if step.prompt_profile not in {"full", "lean"}:
+            raise PlanError(
+                f"step {step.id} prompt_profile must be 'full' or 'lean', got {step.prompt_profile!r}"
+            )
         if not isinstance(step.requires_answer, bool):
             raise PlanError(f"step {step.id} requires_answer must be boolean")
         if not isinstance(step.block_on_blocked_reason, bool):

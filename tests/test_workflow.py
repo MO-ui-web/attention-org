@@ -1064,9 +1064,9 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(labels["ORD-1003"]["human_decision"], "none")
 
         run_id = "test-order-mock-" + uuid.uuid4().hex[:10]
-        plan = load_plan(ROOT / "plans" / "order_release_org_v1.json")
+        plan = load_plan(ROOT / "plans" / "order_release_org_v2.json")
         policy = replace(
-            load_policy(ROOT / "plans" / "policy_order_temporal_only_v1.json"),
+            load_policy(ROOT / "plans" / "policy_order_temporal_only_v2.json"),
             provider="mock",
             model="mock",
             approval_timeout_seconds=2.0,
@@ -1140,9 +1140,9 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         )
         orders = [order for order in all_orders if order.work_id == "ORD-1001"]
         run_id = "test-min-confidence-" + uuid.uuid4().hex[:10]
-        plan = load_plan(ROOT / "plans" / "order_release_org_v1.json")
+        plan = load_plan(ROOT / "plans" / "order_release_org_v2.json")
         policy = replace(
-            load_policy(ROOT / "plans" / "policy_order_temporal_only_v1.json"),
+            load_policy(ROOT / "plans" / "policy_order_temporal_only_v2.json"),
             provider="mock",
             model="mock",
             approval_timeout_seconds=5.0,

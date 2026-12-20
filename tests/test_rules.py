@@ -35,7 +35,7 @@ class OrderRuleTests(unittest.TestCase):
         )
         self.by_id = {order.work_id: order for order in self.orders}
         self.labels = self.campaign["labels"]
-        self.plan = load_plan(ROOT / "plans" / "order_release_org_v1.json")
+        self.plan = load_plan(ROOT / "plans" / "order_release_org_v2.json")
         self.steps = {step.id: step for step in self.plan.steps}
 
     def test_rules_recompute_every_gold_label(self) -> None:

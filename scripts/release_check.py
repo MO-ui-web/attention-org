@@ -124,8 +124,8 @@ def check_policy_preflight() -> list[str]:
 
     errors: list[str] = []
     try:
-        left = asdict(load_policy(ROOT / "plans" / "policy_order_temporal_only_v1.json"))
-        right = asdict(load_policy(ROOT / "plans" / "policy_order_homeostatic_v1.json"))
+        left = asdict(load_policy(ROOT / "plans" / "policy_order_temporal_only_v2.json"))
+        right = asdict(load_policy(ROOT / "plans" / "policy_order_homeostatic_v2.json"))
     except Exception as exc:  # noqa: BLE001
         return [f"could not load order policies: {exc}"]
     for key in sorted(left):

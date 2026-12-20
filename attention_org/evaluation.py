@@ -48,13 +48,13 @@ from .scoring import estimate_cost, normalize_answer
 from .workflows import AttentionOrgWorkflow
 
 ROOT = Path(__file__).resolve().parent.parent
-SCENARIO_NAME = "order_release_campaign_v1"
-PLAN_FILE = "order_release_org_v1.json"
+SCENARIO_NAME = "order_release_campaign_v2"
+PLAN_FILE = "order_release_org_v2.json"
 DATA_FILE = "order_campaign_8.json"
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CONDITIONS = {
-    "temporal_only": "policy_order_temporal_only_v1.json",
-    "attention_org": "policy_order_homeostatic_v1.json",
+    "temporal_only": "policy_order_temporal_only_v2.json",
+    "attention_org": "policy_order_homeostatic_v2.json",
 }
 
 

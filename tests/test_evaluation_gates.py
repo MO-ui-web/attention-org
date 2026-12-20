@@ -60,8 +60,8 @@ def _summaries(
 
 class PreflightParityTests(unittest.TestCase):
     def test_only_controller_mode_may_differ(self) -> None:
-        temporal = load_policy(ROOT / "plans" / "policy_order_temporal_only_v1.json")
-        attention = load_policy(ROOT / "plans" / "policy_order_homeostatic_v1.json")
+        temporal = load_policy(ROOT / "plans" / "policy_order_temporal_only_v2.json")
+        attention = load_policy(ROOT / "plans" / "policy_order_homeostatic_v2.json")
         self.assertEqual(_policy_parity_diff(temporal, attention), {})
         # The mode is the intended difference; even making the policies equal
         # outside the mode must remain acceptable.
@@ -71,8 +71,8 @@ class PreflightParityTests(unittest.TestCase):
         )
 
     def test_any_other_policy_difference_is_reported(self) -> None:
-        temporal = load_policy(ROOT / "plans" / "policy_order_temporal_only_v1.json")
-        attention = load_policy(ROOT / "plans" / "policy_order_homeostatic_v1.json")
+        temporal = load_policy(ROOT / "plans" / "policy_order_temporal_only_v2.json")
+        attention = load_policy(ROOT / "plans" / "policy_order_homeostatic_v2.json")
         for changes, key in [
             ({"context_pressure_high": 0.65}, "context_pressure_high"),
             ({"provider": "mock"}, "provider"),

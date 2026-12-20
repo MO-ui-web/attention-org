@@ -37,6 +37,7 @@ class StepSpec:
     )
     requires_answer: bool = False
     block_on_blocked_reason: bool = True
+    prompt_profile: str = "full"
     compression_enabled: bool = True
     allow_context_expansion: bool = True
     expansion_fields: list[str] = field(default_factory=list)

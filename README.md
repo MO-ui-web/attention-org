@@ -10,25 +10,26 @@ On top of that runtime, AttentionOrg adds three things Temporal does not prescri
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Temporal](https://img.shields.io/badge/Temporal-1.38-1F6FEB)
-![Tests](https://img.shields.io/badge/tests-86%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-93%20passing-brightgreen)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
-> **8-order release campaign:** peak attention load **−5.1%**, high-pressure calls **3 → 0**, business outcomes held at **8/8**, and **64 control actions** executed by the controller.
+> **v2 in one line:** peak attention load **0.536** (v1: 0.697; **−23.1%**), **0** calls above the 0.55 high-water mark, business outcomes held at **8/8** with **0** validation failures, extra tokens in the same range (+8.6k), and **34 control actions** executed by the controller.
 
 ---
 
-## Scope of v1.0.0
+## Scope of v2.0.0
 
-v1.0.0 is a complete vertical slice around **one Temporal workflow** and **one business process**: order release with human approval.
+v2.0.0 is a complete vertical slice around **one Temporal workflow** and **one business process**: order release with human approval. It keeps the v1 architecture and focuses the release on one product feature: **lower attention load**.
 
 It ships:
 
 - **One Temporal Workflow** — `AttentionOrgWorkflow` in [`attention_org/workflows.py`](attention_org/workflows.py), plus three Activities, a Worker, a CLI launcher, and a human-signal CLI.
-- **One 6-role order-release plan** — `intake → payment_check / inventory_check / risk_check → supervisor → release → human approval`.
+- **One 6-role order-release plan** — `intake → payment_check / inventory_check / risk_check → supervisor → release → human approval` (v2 plan/policies in [`plans/`](plans); v1 plans retained for reproducing v1.0.0).
 - **One attention controller** — deterministic functions in [`attention_org/controller.py`](attention_org/controller.py), called by the Workflow; all control state is durable Workflow state.
+- **Tiered prompt contracts** — lean contracts for intake, the three checks, and release; full evidence contract for supervisor; plus wider compression coverage (15% upstream threshold) and a 0.55 high-water setpoint. Budgets are unchanged from v1.
 - **One evaluation campaign** — 8 orders, two conditions (`temporal_only` vs `attention_org`), same plan, prompts, model, data, human script, and Temporal runtime.
 - **Recovery demonstrations** — worker failure while an approval is pending, worker failure while inference is in flight, and deterministic Event History replay.
-- **86 automated tests** covering the Workflow state machine, controller, quality gates, order rules, and evaluation gates.
+- **93 automated tests** covering the Workflow state machine, controller, quality gates, order rules, evaluation gates, and v2 design guardrails.
 
 The extension points are deliberate: add a plan, a policy, domain postconditions in [`rules.py`](attention_org/rules.py), or a provider adapter. The Temporal execution model and controller stay the same.
 
@@ -128,36 +129,58 @@ Temporal owns **durability**; AttentionOrg's controller owns **how much attentio
 
 All controller state is part of the Workflow, so Temporal replay reconstructs the same control decisions. All controller actions are captured in `ledger.jsonl` and summarized in `metrics.loops`.
 
-### What changed in the campaign
+### What changed in v2
 
-The campaign runs the same Temporal Workflow, same plan, same prompts, same model (`deepseek-flash`), same data, and same scripted human decisions under two policies. The only difference is `controller_mode`:
+v2 keeps the same Temporal Workflow, model (`deepseek-flash`), data, human script, quality gates, and **attention budgets** as v1. Both conditions share the v2 plan and prompts; only `controller_mode` differs (`temporal_only` = no controller; `attention_org` = enabled).
 
-- `temporal_only` — fixed scheduling and fixed concurrency; no attention controller.
-- `attention_org` — the homeostatic controller is enabled.
+| Change | v1.0.0 | v2.0.0 | Why |
+|---|---|---|---|
+| Prompt contracts | full contract on every step | **lean contract** for intake, the three checks, and release; **full contract** for supervisor | Cut fixed prompt overhead on short steps while keeping the strongest evidence contract on the decision step |
+| Compression coverage | upstream ≥ 20% of budget | upstream **≥ 15%** of budget | Medium-sized supervisor handoffs are worth compressing too; all 8 orders compress |
+| Attention high-water threshold | 0.70 | **0.55** | The controller intervenes earlier; no inference runs above the new high-water mark |
+| Attention budgets | v1 values | **unchanged** | Load reduction comes from less context, not more quota |
+| Data, human script, quality gates | v1 | **unchanged** | Results stay comparable and quality cannot be relaxed |
 
 **Attention load** is actual context pressure: prompt tokens divided by the role's attention budget.
 
-| Metric | temporal_only | attention_org | Change |
+| Metric | v2 temporal_only | v2 attention_org | v1 attention_org |
 |---|---:|---:|---:|
-| Peak actual context pressure | 0.734 | **0.697** | **−5.1%** |
-| Mean actual context pressure | 0.631 | **0.601** | **−4.7%** |
-| Calls above the 0.70 high threshold | 3 | **0** | **Eliminated** |
-| Calls above the 0.80 hard threshold | 0 | 0 | Held at zero |
+| Peak actual context pressure | 0.735 | **0.536** | 0.697 |
+| Mean actual context pressure | 0.503 | **0.477** | 0.601 |
+| Calls above high (v2: 0.55; v1: 0.70) | 8 | **0** | 0 |
+| Calls above hard (0.80) | 0 | 0 | 0 |
 
-The controller executed **64 control actions** in this campaign:
+- vs v1 `attention_org`: peak **−23.1%**, mean **−20.6%**.
+- vs the same-workflow v2 baseline: peak **−27.1%**, mean **−5.0%**.
+- Per-step peak actual pressure in v2: intake **0.406**, checks **0.536**, supervisor **0.531** (8/8 compressed), release **0.474**.
+
+### Token envelope
+
+v2 spends its extra tokens in the same range as v1 while using fewer tokens in total:
+
+| Metric | v2 temporal_only | v2 attention_org | v1 attention_org |
+|---|---:|---:|---:|
+| Total tokens | 70,083 | **78,716** | 90,899 |
+| Extra tokens vs baseline | — | **+8,633 (+12.3%)** | +7,048 (+8.4%) |
+
+The extra spend stays in the same single-digit-thousand range as v1 (+8.6k vs +7.0k; inside the +10k guardrail), while total tokens fall **13.4%** versus v1. Attention load is the product feature; the token envelope is the constraint.
+
+### Control actions executed in v2
+
+The controller executed **34 control actions** in the v2 campaign:
 
 | Action | Count | Notes |
 |---|---:|---|
-| Context compressions | **8** | All on the supervisor step; target predicted pressure moved from ~0.70–0.79 to ~0.54–0.57; actual pressure after compression ~0.47–0.52 |
-| Concurrency-limit adjustments | **8** | 4 downshifts + 4 recoveries |
-| Focus cooldowns | **5** | Restores attention rhythm after sustained focus |
-| Fairness boosts | **35** | Wait-aware weighting after grace |
-| Fairness guarantee grants | **8** | Priority for the next available slot |
-| Calibration samples | **48** | Actual-vs-estimated feedback (not counted in the 64 actions) |
+| Context compressions | **8** | Every supervisor step; predicted pressure moved below the 0.55 threshold |
+| Concurrency-limit adjustments | **6** | Downshifts and recoveries driven by active predicted pressure |
+| Focus cooldowns | **1** | Restores attention rhythm after sustained focus |
+| Fairness boosts | **15** | Wait-aware weighting after grace |
+| Fairness guarantee grants | **4** | Priority for the next available slot |
+| Calibration samples | **48** | Actual-vs-estimated feedback (not counted in the 34 actions) |
 
-The business result is unchanged: both conditions return **8/8 correct release recommendations** and **8/8 expected outcomes** — 4 `completed`, 3 `rejected`, 1 `expired`. Each condition records 7 human approve/reject Signals and one durable 10-second approval expiry (ORD-1003).
+**Quality is not traded away:** both conditions return **8/8 correct release recommendations** and **8/8 expected outcomes** — 4 `completed`, 3 `rejected`, 1 `expired`. Each condition records 7 human approve/reject Signals and one durable 10-second approval expiry (ORD-1003); validation failures are **0**; the campaign grounds **241** evidence items for `attention_org` vs 227 for the baseline. The activation gate passes.
 
-This is the core claim of the project: **inside a real Temporal workflow, the attention controller lowers organizational attention load while preserving the business outcome and keeping every action auditable and replayable.**
+This is the core claim of v2: **leaner context contracts plus earlier compression lower peak attention load by 23% versus v1, while quality stays at 8/8 with zero validation failures, extra token spend stays in the same range, and every control action remains auditable and replayable.**
 
 ## Quickstart
 
@@ -245,7 +268,7 @@ Other human Signals:
 ### 5. Tests and recovery demonstrations
 
 ```powershell
-# 86 automated tests
+# 93 automated tests
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
 # Temporal recovery: worker killed while an approval is pending
@@ -276,7 +299,10 @@ Checks personal paths, credential patterns, policy parity, and scenario provenan
 | Inference-lease crash/replay | 4 checks passed: Workflow completed, lease survived worker crash, single lease, Replayer succeeded |
 | Evidence and answer quality | 0 output/evidence validation failures in the campaign; grounding, upstream citations, final-evidence subset, allowed answers, and order postconditions enforced |
 | Evaluation validity | Activation gate checks policy parity, zero baseline controller actions, positive controller actions, complete human Signals, and timeout expiry in both conditions |
-| Automated tests | **86 passing** — controller, plan, validation, quality gates, order rules, Workflow, evaluation gates, input validation |
+| v2 attention load | Peak **0.536** vs baseline 0.735; mean **0.477** vs 0.503; **0** calls above the 0.55 high threshold (baseline: 8); 8/8 compressed supervisor steps |
+| v2 token envelope | Extra tokens **+8,633** vs baseline (v1: +7,048); total **78,716** vs v1 90,899 (−13.4%); all budgets unchanged |
+| v2 quality | 8/8 recommendations, 8/8 outcomes, **0** validation failures, 7 human Signals + 1 expiry per condition, 241 grounded evidence items vs 227 baseline; activation gate VALID |
+| Automated tests | **93 passing** — controller, plan, validation, quality gates, order rules, Workflow, evaluation gates, input validation, v2 design guardrails |
 
 ## Repository layout
 
@@ -288,11 +314,11 @@ Checks personal paths, credential patterns, policy parity, and scenario provenan
 | [`attention_org/human_cli.py`](attention_org/human_cli.py) | Signal/Query CLI for human approval, interrupt, resume, note |
 | [`attention_org/controller.py`](attention_org/controller.py) | Pure homeostatic control functions |
 | [`attention_org/rules.py`](attention_org/rules.py) · [`validation.py`](attention_org/validation.py) | Deterministic order postconditions and evidence/output gates |
-| [`attention_org/prompts.py`](attention_org/prompts.py) · [`providers.py`](attention_org/providers.py) | Minimal-handoff prompts; DeepSeek and mock providers |
+| [`attention_org/prompts.py`](attention_org/prompts.py) · [`providers.py`](attention_org/providers.py) | Tiered lean/full prompt contracts; DeepSeek and mock providers |
 | [`attention_org/evaluation.py`](attention_org/evaluation.py) | Two-condition Temporal campaign, activation gate, report generation |
-| [`plans/`](plans) | Order-release plan and matched policies (`temporal_only` / `attention_org`) |
+| [`plans/`](plans) | v2 order-release plan and matched policies (`temporal_only` / `attention_org`); v1 plans retained for reproducing v1.0.0 |
 | [`scripts/`](scripts) | Temporal launcher, worker, evaluation, recovery demos, release check |
-| [`tests/`](tests) | 86 automated tests |
+| [`tests/`](tests) | 93 automated tests |
 | [`data/`](data) | 8-order campaign data and legacy QA regression fixture |
 | `runs/` | Local run artifacts; excluded from version control |
 
