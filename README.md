@@ -2,7 +2,7 @@
 
 ### A Temporal workflow for human-driven background checks — with role-specialized LLM steps and closed-loop attention control
 
-[![Tests](https://img.shields.io/badge/tests-131%20passing-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-179%20passing-brightgreen)]()
 [![Release](https://img.shields.io/badge/release-v3.0.0-blue)]()
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
@@ -11,6 +11,8 @@ AttentionOrg is a **Temporal Python project**. v3 runs an 8-candidate **Backgrou
 On top of that runtime, AttentionOrg adds what Temporal does not prescribe: **role-scoped attention budgets**, a **closed-loop homeostasis controller** (compression, focus/rest, fair scheduling, adaptive concurrency, quality and budget guards), and **deterministic quality gates** (evidence grounding, allowed-answer tokens, policy postconditions, confidence thresholds, human gates).
 
 > **v3 in one line:** peak attention load **0.471** (v2: 0.536; **−12.1%**), mean **0.375** (v2: 0.477; **−21.4%**), **8/8 outcomes** and **6/6 reached recommendations** with **0 validation failures**, **12 human Signals + 2 durable expiries**, and total tokens **48,511** (v2: 78,716; **−38.4%**).
+>
+> **Also tested on OMS:** v3 is additionally evaluated on Temporal's official **OMS — Order Management System** reference application (8 complex orders, 3 conditions: single agent / multi-role / multi-role + controller). See [OMS cross-task evaluation](#oms-cross-task-evaluation-v3--oms).
 
 ## Scope of v3.0.0
 
@@ -24,8 +26,9 @@ It ships:
 - **One attention controller** — deterministic functions in [`attention_org/controller.py`](attention_org/controller.py), called by the Workflow; all control state is durable Workflow state.
 - **Role-scoped minimal context** — each check receives only its own record; the SSN step receives no upstream card; adjudication receives compact `summary / answer / confidence` cards and the policy; the compressor must preserve exact `<step_id> answer: <value>` references, and the Workflow appends any missing references deterministically.
 - **One evaluation campaign** — 8 synthetic candidates, two conditions (`temporal_only` vs `attention_org`), same plan, prompts, model, data, human script, and Temporal runtime.
+- **OMS cross-task evaluation** — the same v3 engine tested on an 8-order OMS campaign (`evaluation_oms.py`): split shipments, out-of-stock amendment + customer amend/cancel/timeout gate, per-shipment billing, cumulative spending limit, maintenance mode, delivery, and official order states `completed` / `failed` / `cancelled` / `timedOut`; compared against a single-agent baseline and v2/v3 references.
 - **Recovery demonstrations** — worker failure while an approval is pending, worker failure while inference is in flight, and deterministic Event History replay.
-- **131 automated tests** covering the Workflow state machine, step-level human gates, conditional activation, controller, quality gates, Background Check rules, order rules, evaluation gates, and v3 design guardrails.
+- **179 automated tests** covering the Workflow state machine, step-level human gates, conditional activation, controller, quality gates, Background Check rules, OMS rules, order rules, evaluation gates, single-agent baselines, and v3 design guardrails.
 
 The extension points are deliberate: add a plan, a policy, domain postconditions in [`rules.py`](attention_org/rules.py), or a provider adapter. The Temporal execution model and controller stay the same.
 
@@ -227,6 +230,31 @@ The controller executed **18 control actions** in the final v3 campaign:
 - **Validation:** **0** output/evidence validation failures; grounding, allowed answers, confidence threshold, and all seven Background Check postconditions enforced; **125** grounded evidence items for `attention_org` vs 127 for baseline.
 - **Activation gate:** **VALID** — policy parity, zero baseline controller actions, positive controller actions, complete human Signals, both durable expiries, and the quality gate (outcomes, recommendations, human gates, zero validation failures) all pass.
 
+## OMS cross-task evaluation (v3 × OMS)
+
+v3 is also tested on Temporal's official **[OMS — Order Management System](https://github.com/temporalio/reference-app-orders-go)** reference application (MIT): an 8-order campaign with split shipments per warehouse, out-of-stock amendment + a durable **customer action gate** (`amend` / `cancel` / timeout), per-shipment billing (merchandise + 10% tax + $10 shipping), cumulative per-customer spending limit, maintenance mode, delivery, and the official order outcomes **`completed` / `failed` / `cancelled` / `timedOut`**. The campaign mirrors the official `Test_Order` complex-order scenario; records are synthetic, no Go source is copied. Go `go1.27.5` is installed locally and the official unit tests (`app/order`, `app/shipment`, `app/billing`, `app/fraud`, `app/temporalutil`) pass; the official Go integration test needs Docker + MongoDB, which are not available on this machine, so the campaign mirrors the official state semantics locally rather than executing that integration suite.
+
+| Metric | single_agent | temporal_only | attention_org |
+|---|---:|---:|---:|
+| Order status correct (`completed` / `failed` / `cancelled` / `timedOut`) | 8/8 | 8/8 | **8/8** |
+| Task outcome correct (`completed` / `rejected` / `expired`) | 8/8 | 8/8 | **8/8** |
+| Final answers correct (6 orders reach resolution) | 6/6 | 6/6 | **6/6** |
+| Customer gate + durable expiry | 3 Signals + 1 expiry | 3 Signals + 1 expiry | **3 Signals + 1 expiry** |
+| Validation failures | 2 (recovered on retry) | 0 | **0** |
+| Success rate | 100% | 100% | **100%** |
+| Peak actual attention pressure | 0.529 | 0.508 | **0.495** |
+| Mean actual attention pressure | 0.428 | 0.405 | **0.395** |
+| Total tokens | **30,374** | 47,500 | 57,266 |
+| Extra tokens vs temporal_only | −17,126 | — | +9,766 |
+| Inference calls | 20 | 38 | 38 |
+
+- **Quality:** all three conditions achieve **8/8 business outcomes** and **6/6 final answers**; the multi-role treatment conditions have **0 validation failures**; single agent had two recovered grounding failures. On this structured OMS process, a single agent also reaches 8/8.
+- **Attention:** multi-role reduces mean attention **−7.7%** and peak **−6.4%** versus single agent; versus `temporal_only`, the controller reduces mean **−2.5%** and peak **−2.5%** and executes **47 control actions** (5 accepted compressions, 9 rejected by the savings guard, 14 concurrency changes, 1 cooldown, 17 fairness boosts, 1 guarantee; 38 calibration samples).
+- **Tokens:** multi-role costs about **1.89×** single agent (57,266 vs 30,374) and +9,766 vs `temporal_only`; still **27.2% below v2** (78,716).
+- **Reading:** OMS is a more complex process than Background Check, but still a structured policy-and-state task; the single agent matches quality with fewer tokens, while multi-role's benefit is a modest attention-distribution improvement. OMS adds split shipments, per-shipment billing, cumulative limits, maintenance, customer actions and four official terminal states, so attention/tokens sit between v2 and v3 Background Check.
+
+The full local report, per-order table and v2/v3 references are in `runs/oms/REPORT.md` (local artifact, not in git).
+
 ## Quickstart
 
 **Stack:** Windows, Python 3.12, PowerShell, Temporal Python SDK 1.38, Temporal CLI 1.11 / local dev server 1.33.
@@ -266,6 +294,12 @@ Outputs under `runs/eval-local/`:
 - `temporal_only/` and `attention_org/`: `result.json`, `ledger.jsonl`, `steps.jsonl`, `metadata.json`
 
 The command prints the activation-gate result. Raw runs are excluded from git; event histories from the recovery demos are written under their run directories.
+
+The **OMS cross-task campaign** (single_agent / temporal_only / attention_org) has its own launcher:
+
+```powershell
+.\scripts\run-oms-eval.ps1 -Provider deepseek -RunId oms-local
+```
 
 ### 4. Run Temporal and drive the two human gates yourself
 
@@ -317,7 +351,7 @@ Other human Signals (for a candidate such as `CAND-1001`):
 ### 5. Tests and recovery demonstrations
 
 ```powershell
-# 131 automated tests
+# 179 automated tests
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
 # Temporal recovery: worker killed while an approval is pending
@@ -353,7 +387,8 @@ Checks personal paths, credential patterns, policy parity for both the Backgroun
 | v3 attention load | Peak **0.471** vs baseline 0.466; mean **0.375** vs 0.378; calls above the 0.40 high threshold **3** vs 4; hard-threshold calls 0; v2 reference: 0.536 / 0.477 |
 | v3 token envelope | Total **48,511** vs baseline 45,466 (+3,045; +6.7%); **−38.4%** vs v2 78,716; extra **+3,045** vs v2 +8,633 |
 | v3 quality | 8/8 outcomes, 6/6 reached recommendations, 0 validation failures, 12 Signals + 2 expiries, 8/8 human-gate matches, 100% success; activation gate **VALID** |
-| Automated tests | **131 passing** — controller, plan, conditional activation, mid-workflow gates, validation, quality gates, Background Check rules, order rules, Workflow E2E, evaluation gates, v3 design guardrails |
+| OMS cross-task evaluation | 8/8 order states, 6/6 final answers, 3 Signals + 1 expiry, 0 validation failures (treatment), gate VALID; attention_org 0.495 / 0.395 vs single 0.529 / 0.428 and temporal_only 0.508 / 0.405; 57,266 tokens vs single 30,374 and temporal_only 47,500 |
+| Automated tests | **179 passing** — controller, plan, conditional activation, mid-workflow gates, validation, quality gates, Background Check rules, OMS rules, order rules, Workflow E2E, evaluation gates, single-agent baselines, v3 design guardrails |
 
 ## Repository layout
 
@@ -367,10 +402,11 @@ Checks personal paths, credential patterns, policy parity for both the Backgroun
 | [`attention_org/rules.py`](attention_org/rules.py) · [`validation.py`](attention_org/validation.py) | Background Check and order postconditions; evidence/output gates |
 | [`attention_org/prompts.py`](attention_org/prompts.py) · [`providers.py`](attention_org/providers.py) | Lean/full prompt contracts; answer-reference-preserving compression; DeepSeek and mock providers |
 | [`attention_org/evaluation_background.py`](attention_org/evaluation_background.py) | Two-condition Background Check campaign, dual-gate human script, activation + quality gate, report |
-| [`plans/`](plans) | v3 Background Check plan and matched policies (`temporal_only` / `attention_org`); v2 order plans retained for reproducing v2.0.0 |
-| [`scripts/`](scripts) | Temporal launcher, worker, evaluation, Background Check data builder, recovery demos, release check |
-| [`tests/`](tests) | 131 automated tests |
-| [`data/`](data) | 8-candidate Background Check campaign data, 8-order campaign data (v2), and legacy QA regression fixture |
+| [`attention_org/evaluation_oms.py`](attention_org/evaluation_oms.py) | OMS three-condition campaign (single_agent / temporal_only / attention_org), customer gate, official state semantics, report |
+| [`plans/`](plans) | v3 Background Check plan/policies and OMS plans/policies (`oms_order_org_v3`, `oms_order_single_v3`); v2 order plans retained for reproducing v2.0.0 |
+| [`scripts/`](scripts) | Temporal launcher, worker, evaluation, Background Check and OMS data builders, recovery demos, release check |
+| [`tests/`](tests) | 179 automated tests |
+| [`data/`](data) | 8-candidate Background Check campaign data, 8-order OMS campaign data, 8-order campaign data (v2), and legacy QA regression fixture |
 | `runs/` | Local run artifacts; excluded from version control |
 
 ## Inspiration and references
@@ -382,6 +418,6 @@ The attention-control layer is motivated by *Cognitive Homeostatic Agents* ([arX
 ## License and notices
 
 - Original source code and documentation are licensed under the **Apache License 2.0** — see [LICENSE](LICENSE).
-- Third-party dependencies, the Background Check reference application, the order-fulfill demo, HotpotQA, and design references are attributed in [NOTICE](NOTICE).
+- Third-party dependencies, the Background Check reference application, the OMS reference application, the order-fulfill demo, HotpotQA, and design references are attributed in [NOTICE](NOTICE).
 - Security reporting, data handling, and deployment guidance are in [SECURITY.md](SECURITY.md).
 - Temporal, DeepSeek, OpenAI, and other names are trademarks of their respective owners.

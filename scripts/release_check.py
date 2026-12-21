@@ -125,6 +125,11 @@ def check_policy_preflight() -> list[str]:
     errors: list[str] = []
     pairs = [
         (
+            "oms",
+            ROOT / "plans" / "policy_oms_temporal_only_v3.json",
+            ROOT / "plans" / "policy_oms_homeostatic_v3.json",
+        ),
+        (
             "background",
             ROOT / "plans" / "policy_background_temporal_only_v3.json",
             ROOT / "plans" / "policy_background_homeostatic_v3.json",
@@ -155,6 +160,22 @@ def check_policy_preflight() -> list[str]:
 
 def check_scenario_provenance() -> list[str]:
     errors: list[str] = []
+    oms_path = ROOT / "data" / "oms_order_campaign_8.json"
+    if not oms_path.exists():
+        errors.append(f"missing scenario data: {oms_path.relative_to(ROOT)}")
+    else:
+        payload = json.loads(oms_path.read_text(encoding="utf-8"))
+        if len(payload.get("orders", [])) != 8:
+            errors.append("OMS scenario must contain exactly 8 orders")
+        adapted = payload.get("adapted_from") or {}
+        if not adapted.get("repo") or not adapted.get("synthetic"):
+            errors.append(
+                "OMS scenario must record official-reference provenance and synthetic adaptation"
+            )
+        if adapted.get("license") != "MIT":
+            errors.append("OMS scenario must record the MIT reference license")
+        if "reference-app-orders-go" not in str(adapted.get("repo", "")):
+            errors.append("OMS scenario must reference temporalio/reference-app-orders-go")
     background_path = ROOT / "data" / "background_check_campaign_8.json"
     if not background_path.exists():
         errors.append(

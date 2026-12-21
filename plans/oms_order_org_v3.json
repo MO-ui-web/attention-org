@@ -1,0 +1,286 @@
+{
+  "name": "oms_order_org_v3",
+  "description": "OMS order-management organization on AttentionOrg v3: order intake; inventory allocation and split shipments; a durable customer-amendment human gate for out-of-stock orders; fraud/spending-limit/maintenance review; per-shipment billing; delivery confirmation; final order resolution. Adapted from Temporal's OMS reference application; every order outcome follows the official completed/failed/cancelled/timedOut state semantics.",
+  "final_step_id": "resolution",
+  "agents": [
+    {
+      "id": "intake",
+      "display_name": "OMS Order Intake Clerk",
+      "role_prompt": "You are the OMS Order Intake Clerk. Read P1 (order and warehouse record). Extract the order ID, customer, item SKUs, names, warehouses, availability (in_stock/out_of_stock), quantities and unit prices. Do not decide inventory, billing or fraud. Return answer null; cite P1.",
+      "attention_budget_tokens": 2200,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "inventory",
+      "display_name": "OMS Inventory Planner",
+      "role_prompt": "You are the OMS Inventory Planner. Read P1. Determine the inventory disposition. If any item is out_of_stock, the order must be amended: answer needs_amendment. Otherwise shipments are created per warehouse holding the items: one warehouse -> one_shipment; multiple warehouses -> multi_shipment. Exclude out_of_stock items from shipment counts. Return the exact token; cite P1.",
+      "attention_budget_tokens": 2400,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "customer_liaison",
+      "display_name": "OMS Customer Liaison",
+      "role_prompt": "You are the OMS Customer Liaison. Read P1 and the inventory handoff. When items are unavailable, draft a concise customer amendment notice: list the removed out_of_stock items and the remaining items grouped by shipment; explain that accepting amends the order, cancelling ends it as cancelled, and no response before the timeout ends it as timedOut. Do not decide billing/fraud. answer must be null; cite P1.",
+      "attention_budget_tokens": 2400,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "fraud",
+      "display_name": "OMS Fraud & Billing Reviewer",
+      "role_prompt": "You are the OMS Fraud & Billing Reviewer. Read P1 and P2. Use only available (in_stock) items. Compute: merchandise subtotal; shipment count = distinct warehouses holding available items; total charges = subtotal + 10% tax on subtotal + $10 per shipment. Then apply the customer profile: maintenance mode on -> block_maintenance; otherwise if effective spending limit is > $0 and prior cumulative charges + total charges exceed the limit -> block_limit; otherwise allow. Return the exact token; cite P1 and P2.",
+      "attention_budget_tokens": 2600,
+      "max_focus_seconds": 18.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "billing",
+      "display_name": "OMS Billing Clerk",
+      "role_prompt": "You are the OMS Billing Clerk. Read P1 and the upstream handoffs. Charges succeeded. Count the per-shipment invoices: one invoice per warehouse holding available items (one per shipment). Return invoices_1, invoices_2 or invoices_3 exactly. Evidence: cite P1 verbatim, OR set source to the exact upstream step id (inventory_plan or fraud_check) and quote '<step_id> answer: <value>' (for example source 'inventory_plan', quote 'inventory_plan answer: one_shipment'); never write 'answer:' text as the source.",
+      "attention_budget_tokens": 2300,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "courier",
+      "display_name": "OMS Fulfillment Courier",
+      "role_prompt": "You are the OMS Fulfillment Courier. Read the upstream handoffs. Charges succeeded for all shipments; confirm delivery of all shipments and return delivered_<count> matching the number of invoices/shipments. Evidence: cite a direct upstream result with source = exact step id (inventory_plan, fraud_check, or billing) and quote = '<step_id> answer: <value>' — for example source 'billing', quote 'billing answer: invoices_2'. Do not cite a paragraph unless one is attached; never put 'answer:' text or a phrase like 'billing' in the source field. If upstream is compressed, use the ANSWER REFERENCES block exactly.",
+      "attention_budget_tokens": 2400,
+      "max_focus_seconds": 15.0,
+      "cooldown_seconds": 4.0
+    },
+    {
+      "id": "resolver",
+      "display_name": "OMS Order Resolver",
+      "role_prompt": "You are the OMS Order Resolver. Read all upstream handoffs. Apply the OMS policy: a fraud block (block_limit or block_maintenance) means the order failed; otherwise, with billing and delivery verified for all shipments, the order is completed. Return completed or failed exactly. Evidence: cite a direct upstream result with source = exact step id (inventory_plan, fraud_check, billing, or delivery) and quote = '<step_id> answer: <value>' — for example source 'fraud_check', quote 'fraud_check answer: allow' or source 'delivery', quote 'delivery answer: delivered_2'. Never put 'answer:' text or a phrase like 'delivery' in the source field. If upstream is compressed, use the ANSWER REFERENCES block exactly; never cite skipped steps.",
+      "attention_budget_tokens": 2800,
+      "max_focus_seconds": 18.0,
+      "cooldown_seconds": 4.0
+    }
+  ],
+  "steps": [
+    {
+      "id": "intake",
+      "role": "intake",
+      "depends_on": [],
+      "instruction": "Read P1 (order and warehouse record). Extract the order ID, customer, item SKUs, names, warehouses, availability, quantities and unit prices. Do not decide inventory, billing or fraud. Return answer null; include evidence from P1.",
+      "paragraph_indices": [
+        0
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [],
+      "requires_answer": false,
+      "block_on_blocked_reason": true,
+      "compression_enabled": false,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean"
+    },
+    {
+      "id": "inventory_plan",
+      "role": "inventory",
+      "depends_on": [
+        "intake"
+      ],
+      "instruction": "Read P1 and the intake handoff. If any item is out_of_stock, the order needs an amendment -> answer needs_amendment. Otherwise count the distinct warehouses holding the items: one warehouse -> one_shipment; multiple warehouses -> multi_shipment. Ignore out_of_stock items when counting shipments. Return the exact token. Cite P1.",
+      "paragraph_indices": [
+        0
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "allowed_answers": [
+        "one_shipment",
+        "multi_shipment",
+        "needs_amendment"
+      ],
+      "postcondition": "oms_inventory"
+    },
+    {
+      "id": "customer_amendment",
+      "role": "customer_liaison",
+      "depends_on": [
+        "inventory_plan"
+      ],
+      "instruction": "Read P1 (order record) and P3 (OMS policy) and the inventory handoff. The order has out_of_stock items. Draft a concise customer amendment notice: name the unavailable items to be removed, list remaining items grouped by warehouse/shipment, and state that accepting amends the order, cancelling ends it as cancelled, and no response before the timeout ends it as timedOut. Do not decide billing/fraud. Return answer null; cite P1/P3. The customer decides this human gate: approve = amend, reject = cancel, timeout = timedOut.",
+      "paragraph_indices": [
+        0,
+        2
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": false,
+      "block_on_blocked_reason": true,
+      "compression_enabled": false,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "requires_approval": true,
+      "run_if": [
+        {
+          "step": "inventory_plan",
+          "answer_in": [
+            "needs_amendment"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fraud_check",
+      "role": "fraud",
+      "depends_on": [
+        "inventory_plan",
+        "customer_amendment"
+      ],
+      "instruction": "Read P1, P2 (customer and fraud profile) and the upstream handoffs. Use only in_stock items. Compute merchandise subtotal; shipments = distinct warehouses holding available items; total charges = subtotal + 10% tax on subtotal + $10 per shipment. Apply P2: maintenance mode on -> block_maintenance; otherwise if effective spending limit > $0 and prior cumulative charges + total charges > limit -> block_limit; otherwise allow. Return the exact token. Cite P1, P2.",
+      "paragraph_indices": [
+        0,
+        1
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "allowed_answers": [
+        "allow",
+        "block_limit",
+        "block_maintenance"
+      ],
+      "postcondition": "oms_fraud"
+    },
+    {
+      "id": "billing",
+      "role": "billing",
+      "depends_on": [
+        "inventory_plan",
+        "fraud_check"
+      ],
+      "instruction": "Read P1 and the upstream handoffs. Charges succeeded. Count the per-shipment invoices: one invoice per shipment (one per warehouse holding available items). Return invoices_1, invoices_2 or invoices_3 exactly. Evidence rules: cite P1 verbatim, or set source to the exact upstream step id (inventory_plan, fraud_check) and quote '<step_id> answer: <value>' (e.g. source 'inventory_plan', quote 'inventory_plan answer: one_shipment'); never write an answer reference as source.",
+      "paragraph_indices": [
+        0
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "run_if": [
+        {
+          "step": "fraud_check",
+          "answer_in": [
+            "allow"
+          ]
+        }
+      ],
+      "allowed_answers": [
+        "invoices_1",
+        "invoices_2",
+        "invoices_3"
+      ],
+      "postcondition": "oms_billing"
+    },
+    {
+      "id": "delivery",
+      "role": "courier",
+      "depends_on": [
+        "inventory_plan",
+        "fraud_check",
+        "billing"
+      ],
+      "instruction": "Read the upstream handoffs. Charges succeeded for all shipments. Confirm all shipments were delivered and return delivered_<count> matching the number of invoices/shipments. Evidence rules: set source to the exact upstream step id (inventory_plan, fraud_check, billing) and quote '<step_id> answer: <value>', e.g. source 'billing', quote 'billing answer: invoices_2'; never write 'answer:' text or just 'billing' as source. If upstream is compressed, use the ANSWER REFERENCES block exactly.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "run_if": [
+        {
+          "step": "fraud_check",
+          "answer_in": [
+            "allow"
+          ]
+        }
+      ],
+      "allowed_answers": [
+        "delivered_1",
+        "delivered_2",
+        "delivered_3"
+      ],
+      "postcondition": "oms_delivery"
+    },
+    {
+      "id": "resolution",
+      "role": "resolver",
+      "depends_on": [
+        "inventory_plan",
+        "customer_amendment",
+        "fraud_check",
+        "billing",
+        "delivery"
+      ],
+      "instruction": "Read all upstream handoffs. Apply the OMS policy: a fraud block (block_limit or block_maintenance) means the order failed; otherwise, with billing and delivery verified for all shipments, the order is completed. An accepted amendment is represented by the customer_amendment handoff. Return completed or failed exactly. Evidence rules: set source to the exact upstream step id (inventory_plan, fraud_check, billing, delivery) and quote '<step_id> answer: <value>', e.g. source 'fraud_check', quote 'fraud_check answer: allow' or source 'delivery', quote 'delivery answer: delivered_2'; never write 'answer:' text or just 'delivery' as source. If upstream is compressed, use the ANSWER REFERENCES block exactly; never cite skipped steps.",
+      "paragraph_indices": [],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "allowed_answers": [
+        "completed",
+        "failed"
+      ],
+      "postcondition": "oms_resolution"
+    }
+  ]
+}

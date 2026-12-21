@@ -1,0 +1,107 @@
+{
+  "name": "oms_order_single_v3",
+  "description": "OMS single-agent baseline on the same 8 orders: one generalist sees the order's records and policy, determines whether amendment is needed, drafts the customer amendment notice when needed, and decides completed/failed after the durable customer gate. Same data, policy, gates and postconditions as the multi-role plan.",
+  "final_step_id": "resolution",
+  "agents": [
+    {
+      "id": "generalist",
+      "display_name": "OMS Generalist",
+      "role_prompt": "You are the OMS Generalist. You handle the whole order yourself: determine whether the order needs an amendment, draft the customer amendment notice when needed, and then apply the OMS policy to decide whether the order ends completed or failed. Use only the supplied records/policy. Evidence rules: cite ONLY P1, P2 or P3 with verbatim quotes; never cite 'resolution', 'triage', 'customer_amendment', your own step, or any handoff/step id as a source.",
+      "attention_budget_tokens": 2800,
+      "max_focus_seconds": 18.0,
+      "cooldown_seconds": 4.0
+    }
+  ],
+  "steps": [
+    {
+      "id": "triage",
+      "role": "generalist",
+      "depends_on": [],
+      "instruction": "Read P1 and P3. Determine whether any item is out_of_stock. If yes answer needs_amendment; otherwise answer in_stock. Evidence: cite P1 (or P3) with a verbatim quote; never cite your own step id. Cite P1.",
+      "paragraph_indices": [
+        0,
+        2
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": false,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "allowed_answers": [
+        "in_stock",
+        "needs_amendment"
+      ],
+      "postcondition": "oms_triage"
+    },
+    {
+      "id": "customer_amendment",
+      "role": "generalist",
+      "depends_on": [
+        "triage"
+      ],
+      "instruction": "Read P1 and P3 and the triage handoff. The order has out_of_stock items. Draft a concise customer amendment notice naming the removed items and remaining items, and explaining amend/cancel/timeout. Return answer null; evidence from P1/P3 (verbatim quotes only; never cite your own step). The customer decides this human gate: approve = amend, reject = cancel, timeout = timedOut.",
+      "paragraph_indices": [
+        0,
+        2
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": false,
+      "block_on_blocked_reason": true,
+      "compression_enabled": false,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "requires_approval": true,
+      "run_if": [
+        {
+          "step": "triage",
+          "answer_in": [
+            "needs_amendment"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "resolution",
+      "role": "generalist",
+      "depends_on": [
+        "triage",
+        "customer_amendment"
+      ],
+      "instruction": "Read P1, P2, P3 and the upstream handoffs. The customer has accepted any amendment or none was needed. Compute available merchandise subtotal; shipments = distinct warehouses holding available items; total charges = subtotal + 10% tax + $10 per shipment. Apply P2: maintenance mode on -> failed; otherwise if effective spending limit > $0 and prior cumulative charges + total charges > limit -> failed; otherwise completed. Return completed or failed exactly. Evidence rules: cite ONLY P1, P2 or P3 with verbatim quotes; never write 'resolution', 'triage', 'customer_amendment', or any step id as source. Cite P1, P2, P3.",
+      "paragraph_indices": [
+        0,
+        1,
+        2
+      ],
+      "include_all_paragraphs": false,
+      "include_paragraph_titles": true,
+      "upstream_fields": [
+        "summary",
+        "answer",
+        "confidence"
+      ],
+      "requires_answer": true,
+      "block_on_blocked_reason": true,
+      "compression_enabled": true,
+      "timeout_seconds": 120.0,
+      "max_attempts": 2,
+      "prompt_profile": "lean",
+      "allowed_answers": [
+        "completed",
+        "failed"
+      ],
+      "postcondition": "oms_single_resolution"
+    }
+  ]
+}

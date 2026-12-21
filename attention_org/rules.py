@@ -12,6 +12,7 @@ policy-rule consistency, not natural-language entailment of every claim.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Callable
 
@@ -392,6 +393,480 @@ def _background_adjudication(output: StepOutput, step: StepSpec, work_order: Wor
     _check_answer(output, expected, "adjudication")
 
 
+# ---------------------------------------------------------------------------
+# OMS order campaign
+# ---------------------------------------------------------------------------
+# Each OMS work order has exactly three visible paragraphs: the order and
+# warehouse record (P1), the customer and fraud profile (P2), and the shared OMS
+# order policy (P3). Every postcondition below reads P1/P2 by paragraph title
+# and only uses those record lines; P3 is policy prose and is never scanned for
+# items, limits, maintenance flags, counts, or answer tokens. Malformed or
+# missing record lines fail closed instead of falling back to a default.
+
+_OMS_ORDER_TITLE = "Order and warehouse record"
+_OMS_PROFILE_TITLE = "Customer and fraud profile"
+
+_OMS_INVENTORY_VALUES = frozenset(
+    {"one_shipment", "multi_shipment", "needs_amendment"}
+)
+_OMS_FRAUD_VALUES = frozenset({"allow", "block_limit", "block_maintenance"})
+_OMS_BILLING_VALUES = frozenset({"invoices_1", "invoices_2", "invoices_3"})
+_OMS_DELIVERY_VALUES = frozenset({"delivered_1", "delivered_2", "delivered_3"})
+_OMS_RESOLUTION_VALUES = frozenset({"completed", "failed"})
+_OMS_TRIAGE_VALUES = frozenset({"in_stock", "needs_amendment"})
+
+# One line item in P1:
+# - SKU KB-100 | Mechanical Keyboard | Warehouse A | in_stock | quantity 1 | unit price $200
+_OMS_ITEM_RE = re.compile(
+    r"^-\s*SKU\s+(?P<sku>[A-Za-z0-9][A-Za-z0-9._-]*)\s*"
+    r"\|\s*(?P<name>[^|\n]+?)\s*"
+    r"\|\s*Warehouse\s+(?P<warehouse>[A-Za-z0-9][A-Za-z0-9 _-]*?)\s*"
+    r"\|\s*(?P<availability>in_stock|out_of_stock)\s*"
+    r"\|\s*quantity\s+(?P<quantity>\d+)\s*"
+    r"\|\s*unit price\s+\$(?P<price>[\d,]+)\s*$",
+    re.IGNORECASE,
+)
+_OMS_ITEMS_HEADER_RE = re.compile(r"^Items:\s*$", re.IGNORECASE)
+_OMS_SKU_HINT_RE = re.compile(r"\bSKU\b", re.IGNORECASE)
+_OMS_PRIOR_RE = re.compile(
+    r"^Prior cumulative charges:[ \t]*\$([\d,]+)[ \t]*\r?$",
+    re.MULTILINE | re.IGNORECASE,
+)
+_OMS_LIMIT_RE = re.compile(
+    r"^Effective per-customer spending limit:[ \t]*\$([\d,]+)[ \t]*"
+    r"(\(no limit\))?[ \t]*\r?$",
+    re.MULTILINE | re.IGNORECASE,
+)
+_OMS_MAINTENANCE_RE = re.compile(
+    r"^Maintenance mode:[ \t]*(on|off)[ \t]*\r?$",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class _OmsItem:
+    sku: str
+    name: str
+    warehouse: str
+    in_stock: bool
+    quantity: int
+    unit_price: int
+
+
+@dataclass(frozen=True)
+class _OmsProfile:
+    prior_charges: int
+    spending_limit: int
+    maintenance_on: bool
+
+
+@dataclass(frozen=True)
+class _OmsCharges:
+    subtotal: int
+    shipments: int
+    charges: int
+
+
+def _oms_title_key(title: str) -> str:
+    return " ".join(title.split()).casefold()
+
+
+def _oms_paragraph_text(work_order: WorkOrder, title: str) -> str:
+    """Return the text of the unique paragraph with this visible title.
+
+    Only title-scoped paragraphs are read. In particular, the OMS policy
+    paragraph is never searched, so policy prose cannot supply record values.
+    """
+
+    expected = _oms_title_key(title)
+    matches = [
+        paragraph.text
+        for paragraph in work_order.paragraphs
+        if _oms_title_key(paragraph.title) == expected
+    ]
+    if len(matches) != 1:
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS postcondition could not find a unique {title!r} paragraph",
+        )
+    return matches[0]
+
+
+def _oms_parse_money(value: str, label: str) -> int:
+    digits = value.replace(",", "")
+    if not digits or not digits.isdigit():
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS {label} is not a whole USD amount: {value!r}",
+        )
+    return int(digits)
+
+
+def _oms_p1_items(work_order: WorkOrder) -> list[_OmsItem]:
+    """Parse the line items from P1 only.
+
+    The visible record fixes quantity at 1 per line. Any malformed item line,
+    stray bullet, missing ``Items:`` section, or unsupported quantity fails
+    closed rather than silently dropping an item from the arithmetic.
+    """
+
+    text = _oms_paragraph_text(work_order, _OMS_ORDER_TITLE)
+    items: list[_OmsItem] = []
+    in_items = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if not in_items:
+            if _OMS_ITEMS_HEADER_RE.match(line):
+                in_items = True
+                continue
+            if line.startswith("-") or "|" in line or _OMS_SKU_HINT_RE.search(line):
+                raise OutputValidationError(
+                    "postcondition",
+                    "OMS order record has an item line before the Items: header",
+                )
+            continue
+        match = _OMS_ITEM_RE.match(line)
+        if not match:
+            raise OutputValidationError(
+                "postcondition",
+                f"OMS order record has an unparseable item line: {line!r}",
+            )
+        quantity = int(match.group("quantity"))
+        if quantity != 1:
+            raise OutputValidationError(
+                "postcondition",
+                "OMS order record lines must have quantity 1; "
+                f"got {quantity} in {line!r}",
+            )
+        items.append(
+            _OmsItem(
+                sku=match.group("sku"),
+                name=" ".join(match.group("name").split()),
+                warehouse=" ".join(match.group("warehouse").split()).upper(),
+                in_stock=match.group("availability").casefold() == "in_stock",
+                quantity=quantity,
+                unit_price=_oms_parse_money(match.group("price"), "unit price"),
+            )
+        )
+    if not in_items:
+        raise OutputValidationError(
+            "postcondition", "OMS order record is missing the Items: section"
+        )
+    if not items:
+        raise OutputValidationError(
+            "postcondition", "OMS order record contains no items"
+        )
+    return items
+
+
+def _oms_p2_profile(work_order: WorkOrder) -> _OmsProfile:
+    """Parse the customer profile from P2 only.
+
+    The effective spending limit is taken from its dedicated line; the
+    ``Spending limit history`` line is never used as a limit source. Every
+    field needed for the charge decision is required exactly once, so a
+    missing or duplicated line fails closed.
+    """
+
+    text = _oms_paragraph_text(work_order, _OMS_PROFILE_TITLE)
+
+    def _single(pattern: re.Pattern[str], label: str) -> re.Match[str]:
+        matches = list(pattern.finditer(text))
+        if len(matches) != 1:
+            raise OutputValidationError(
+                "postcondition",
+                f"OMS customer profile postcondition could not parse a unique "
+                f"{label} line",
+            )
+        return matches[0]
+
+    prior_match = _single(_OMS_PRIOR_RE, "prior cumulative charges")
+    limit_match = _single(_OMS_LIMIT_RE, "effective spending limit")
+    maintenance_match = _single(_OMS_MAINTENANCE_RE, "maintenance mode")
+
+    prior = _oms_parse_money(
+        prior_match.group(1), "prior cumulative charges"
+    )
+    limit = _oms_parse_money(limit_match.group(1), "effective spending limit")
+    no_limit_marker = limit_match.group(2)
+    if no_limit_marker and limit != 0:
+        raise OutputValidationError(
+            "postcondition",
+            "OMS customer profile marks a non-zero effective spending limit "
+            "as (no limit)",
+        )
+    return _OmsProfile(
+        prior_charges=prior,
+        spending_limit=limit,
+        maintenance_on=maintenance_match.group(1).casefold() == "on",
+    )
+
+
+def _oms_available_charges(work_order: WorkOrder) -> _OmsCharges:
+    """Compute per-shipment charges from P1 using in-stock items only.
+
+    ``shipments`` is the number of distinct warehouses holding available items;
+    ``charges`` is the merchandise subtotal plus 10% tax (floored to whole USD)
+    plus $10 shipping per shipment. Orders with no in-stock item cannot be
+    charged or shipped and fail closed.
+    """
+
+    items = _oms_p1_items(work_order)
+    available = [item for item in items if item.in_stock]
+    if not available:
+        raise OutputValidationError(
+            "postcondition",
+            "OMS order has no in-stock items to charge or ship",
+        )
+    warehouses = {item.warehouse for item in available}
+    subtotal = sum(item.unit_price for item in available)
+    tax = subtotal * 10 // 100
+    shipping = 10 * len(warehouses)
+    return _OmsCharges(
+        subtotal=subtotal,
+        shipments=len(warehouses),
+        charges=subtotal + tax + shipping,
+    )
+
+
+def _oms_shipment_count_token(prefix: str, count: int) -> str:
+    if not 1 <= count <= 3:
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS postcondition computed {count} available warehouse(s); "
+            "only 1-3 shipments are supported",
+        )
+    return f"{prefix}_{count}"
+
+
+def oms_inventory_expected(work_order: WorkOrder) -> str:
+    items = _oms_p1_items(work_order)
+    if any(not item.in_stock for item in items):
+        return "needs_amendment"
+    warehouses = {item.warehouse for item in items}
+    return "one_shipment" if len(warehouses) == 1 else "multi_shipment"
+
+
+def oms_triage_expected(work_order: WorkOrder) -> str:
+    items = _oms_p1_items(work_order)
+    return (
+        "needs_amendment"
+        if any(not item.in_stock for item in items)
+        else "in_stock"
+    )
+
+
+def _oms_charge_decision(work_order: WorkOrder) -> str:
+    """Apply P2 to P1 charges. Maintenance takes precedence over the limit."""
+
+    charges = _oms_available_charges(work_order)
+    profile = _oms_p2_profile(work_order)
+    if profile.maintenance_on:
+        return "block_maintenance"
+    if (
+        profile.spending_limit > 0
+        and profile.prior_charges + charges.charges > profile.spending_limit
+    ):
+        return "block_limit"
+    return "allow"
+
+
+def oms_fraud_expected(work_order: WorkOrder) -> str:
+    return _oms_charge_decision(work_order)
+
+
+def oms_single_resolution_expected(work_order: WorkOrder) -> str:
+    decision = _oms_charge_decision(work_order)
+    if decision in {"block_limit", "block_maintenance"}:
+        return "failed"
+    return "completed"
+
+
+def oms_billing_expected(work_order: WorkOrder) -> str:
+    charges = _oms_available_charges(work_order)
+    return _oms_shipment_count_token("invoices", charges.shipments)
+
+
+def oms_delivery_expected(work_order: WorkOrder) -> str:
+    charges = _oms_available_charges(work_order)
+    return _oms_shipment_count_token("delivered", charges.shipments)
+
+
+def _oms_upstream_answer(
+    upstream_handoffs: dict[str, StepOutput],
+    step_id: str,
+    allowed: frozenset[str],
+) -> str | None:
+    """Return a normalized direct upstream answer, or ``None`` if absent.
+
+    A skipped conditional step contributes no handoff. Any handoff that is
+    present must carry a valid token for its step; invalid tokens fail closed.
+    """
+
+    output = upstream_handoffs.get(step_id)
+    if output is None or output.blocked_reason or not output.answer:
+        return None
+    answer = output.answer.strip().lower()
+    if answer not in allowed:
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS resolution requires a valid {step_id} upstream answer; "
+            f"got {output.answer!r}",
+        )
+    return answer
+
+
+def _oms_handoff_present(
+    upstream_handoffs: dict[str, StepOutput], step_id: str
+) -> bool:
+    return upstream_handoffs.get(step_id) is not None
+
+
+def oms_resolution_expected(
+    work_order: WorkOrder,
+    upstream_handoffs: dict[str, StepOutput],
+) -> str:
+    """Recompute the order outcome from the direct upstream handoffs.
+
+    The customer amendment handoff is the marker of an accepted amendment: it
+    is required when the inventory plan is ``needs_amendment`` and absent when
+    the order never reached that gate. A fraud block short-circuits billing and
+    delivery, so both must be absent. With ``allow``, billing and delivery must
+    both be present and match the number of warehouses holding available items.
+    """
+
+    inventory = _oms_upstream_answer(
+        upstream_handoffs, "inventory_plan", _OMS_INVENTORY_VALUES
+    )
+    if inventory is None:
+        raise OutputValidationError(
+            "postcondition",
+            "OMS resolution requires a valid inventory_plan upstream answer",
+        )
+
+    amendment_present = (
+        _oms_handoff_present(upstream_handoffs, "customer_amendment")
+        and upstream_handoffs["customer_amendment"].blocked_reason is None
+    )
+    if inventory == "needs_amendment" and not amendment_present:
+        raise OutputValidationError(
+            "postcondition",
+            "OMS resolution requires the accepted customer_amendment handoff "
+            "when the inventory plan is needs_amendment",
+        )
+
+    fraud = _oms_upstream_answer(
+        upstream_handoffs, "fraud_check", _OMS_FRAUD_VALUES
+    )
+    if fraud is None:
+        raise OutputValidationError(
+            "postcondition",
+            "OMS resolution requires a valid fraud_check upstream answer",
+        )
+
+    if fraud in {"block_limit", "block_maintenance"}:
+        present = [
+            step_id
+            for step_id in ("billing", "delivery")
+            if _oms_handoff_present(upstream_handoffs, step_id)
+        ]
+        if present:
+            raise OutputValidationError(
+                "postcondition",
+                "OMS resolution must not receive "
+                + " or ".join(present)
+                + " handoffs after a fraud block; billing and delivery are skipped",
+            )
+        return "failed"
+
+    charges = _oms_available_charges(work_order)
+    expected_billing = _oms_shipment_count_token("invoices", charges.shipments)
+    expected_delivery = _oms_shipment_count_token(
+        "delivered", charges.shipments
+    )
+
+    billing = _oms_upstream_answer(
+        upstream_handoffs, "billing", _OMS_BILLING_VALUES
+    )
+    if billing is None:
+        raise OutputValidationError(
+            "postcondition",
+            "OMS resolution requires a billing upstream answer when "
+            "fraud_check allows the order",
+        )
+    if billing != expected_billing:
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS resolution billing answer {billing!r} does not match the "
+            f"expected per-shipment invoice count {expected_billing!r}",
+        )
+
+    delivery = _oms_upstream_answer(
+        upstream_handoffs, "delivery", _OMS_DELIVERY_VALUES
+    )
+    if delivery is None:
+        raise OutputValidationError(
+            "postcondition",
+            "OMS resolution requires a delivery upstream answer when "
+            "fraud_check allows the order",
+        )
+    if delivery != expected_delivery:
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS resolution delivery answer {delivery!r} does not match the "
+            f"expected delivery count {expected_delivery!r}",
+        )
+    return "completed"
+
+
+def _oms_inventory(output: StepOutput, step: StepSpec, work_order: WorkOrder, upstream: dict[str, StepOutput]) -> None:
+    _check_answer(output, oms_inventory_expected(work_order), "inventory_plan")
+
+
+def _oms_fraud(output: StepOutput, step: StepSpec, work_order: WorkOrder, upstream: dict[str, StepOutput]) -> None:
+    _check_answer(output, oms_fraud_expected(work_order), "fraud_check")
+
+
+def _oms_billing(output: StepOutput, step: StepSpec, work_order: WorkOrder, upstream: dict[str, StepOutput]) -> None:
+    _check_answer(output, oms_billing_expected(work_order), "billing")
+
+
+def _oms_delivery(output: StepOutput, step: StepSpec, work_order: WorkOrder, upstream: dict[str, StepOutput]) -> None:
+    _check_answer(output, oms_delivery_expected(work_order), "delivery")
+
+
+def _oms_resolution(output: StepOutput, step: StepSpec, work_order: WorkOrder, upstream: dict[str, StepOutput]) -> None:
+    expected = oms_resolution_expected(work_order, upstream)
+    if expected not in _OMS_RESOLUTION_VALUES:
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS resolution computed an unsupported outcome {expected!r}",
+        )
+    _check_answer(output, expected, "resolution")
+
+
+def _oms_triage(output: StepOutput, step: StepSpec, work_order: WorkOrder, upstream: dict[str, StepOutput]) -> None:
+    expected = oms_triage_expected(work_order)
+    if expected not in _OMS_TRIAGE_VALUES:
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS triage computed an unsupported disposition {expected!r}",
+        )
+    _check_answer(output, expected, "triage")
+
+
+def _oms_single_resolution(output: StepOutput, step: StepSpec, work_order: WorkOrder, upstream: dict[str, StepOutput]) -> None:
+    expected = oms_single_resolution_expected(work_order)
+    if expected not in _OMS_RESOLUTION_VALUES:
+        raise OutputValidationError(
+            "postcondition",
+            f"OMS single resolution computed an unsupported outcome {expected!r}",
+        )
+    _check_answer(output, expected, "resolution")
+
+
 POSTCONDITIONS: dict[str, Postcondition] = {
     "order_payment": _order_payment,
     "order_inventory": _order_inventory,
@@ -404,6 +879,13 @@ POSTCONDITIONS: dict[str, Postcondition] = {
     "background_motor": _background_motor,
     "background_employment": _background_employment,
     "background_adjudication": _background_adjudication,
+    "oms_inventory": _oms_inventory,
+    "oms_fraud": _oms_fraud,
+    "oms_billing": _oms_billing,
+    "oms_delivery": _oms_delivery,
+    "oms_resolution": _oms_resolution,
+    "oms_triage": _oms_triage,
+    "oms_single_resolution": _oms_single_resolution,
 }
 
 SUPPORTED_POSTCONDITIONS = frozenset(POSTCONDITIONS)

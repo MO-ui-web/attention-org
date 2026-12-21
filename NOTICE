@@ -36,7 +36,16 @@ The OpenAI SDK is used only as an OpenAI-compatible client. DeepSeek API usage i
 - **What is not included:** No Go source code, UI assets, Docker/Kubernetes manifests, or upstream dataset files are copied into this project. The reference application's 7-day candidate acceptance window is shortened to an 8-second durable timer for local evaluation; this is documented as an evaluation adaptation.
 - **Attribution:** Background Check reference application © Temporal Technologies and contributors, licensed under Apache-2.0. See the upstream repository for its LICENSE and NOTICE.
 
-### 2.2 Temporal Order Fulfill Demo (v1/v2 historical scenario)
+### 2.2 Temporal OMS — Order Management System Reference Application (v3 cross-task scenario)
+
+- **Source:** [`temporalio/reference-app-orders-go`](https://github.com/temporalio/reference-app-orders-go) — Temporal's official Order Management System reference application ([announcement](https://temporal.io/blog/oms-a-temporal-reference-application-for-order-management-systems)).
+- **License:** MIT (declared in the upstream repository). Upstream LICENSE and NOTICE apply to the upstream project; AttentionOrg does not copy its Go source code.
+- **What we used:** The 8-order OMS campaign mirrors the reference application's documented order semantics: split shipments per warehouse; out-of-stock amendment plus customer `amend` / `cancel` / timeout; per-shipment billing with tax and shipping; cumulative per-customer spending limit; maintenance mode; delivery; and the official order outcomes `completed` / `failed` / `cancelled` / `timedOut`. OMS-4008 maps the official `Test_Order` complex-order flow (out-of-stock item → customer action → two shipments → charges → delivery → completed).
+- **What is original:** The order records, customer/fraud profiles, policy wording, gold labels, customer-action script, and AttentionOrg evaluation code are original synthetic material. The campaign does not ship candidate data from upstream (the upstream repository has no such dataset), and no Go source, web UI, or deployment manifests are copied.
+- **Official test status:** Go `go1.27.5` is installed locally and the upstream unit tests `app/order`, `app/shipment`, `app/billing`, `app/fraud`, and `app/temporalutil` pass. The upstream `Test_Order` integration test requires Docker + MongoDB (Testcontainers); this machine has no Docker/WSL2/virtualization, so that integration suite is not executed. The Python/LLM campaign is an adaptation of the documented semantics, not a run of the upstream Go test suite.
+- **Attribution:** OMS reference application © Temporal Technologies and contributors, licensed under MIT.
+
+### 2.3 Temporal Order Fulfill Demo (v1/v2 historical scenario)
 
 - **Source:** [`temporal-sa/temporal-order-fulfill-demo`](https://github.com/temporal-sa/temporal-order-fulfill-demo) (a fork of [`steveandroulakis/temporal-order-fulfill`](https://github.com/steveandroulakis/temporal-order-fulfill)).
 - **What we used:** The scenario and mechanics of the **8-order release campaign** are inspired by the official demo's order-fulfillment workflow, including scenarios for human approval via `approveOrder` Signal, approval expiry/timeout, invalid orders, card-expiry payment failure, and high-value manual review.
@@ -46,14 +55,14 @@ The OpenAI SDK is used only as an OpenAI-compatible client. DeepSeek API usage i
 - **What is not included:** No upstream TypeScript source code is copied into this project. AttentionOrg implements its workflow, controller, prompts, evaluation, and scripts independently in Python.
 - **Before redistributing the campaign data:** If you redistribute `data/order_campaign_8.json` or derived datasets, review the upstream repository's terms with your own counsel, or replace the adapted example values with your own synthetic data. This NOTICE does not grant any rights to upstream material.
 
-### 2.3 HotpotQA (legacy QA fixture)
+### 2.4 HotpotQA (legacy QA fixture)
 
 - **Source:** Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William W. Cohen, Ruslan Salakhutdinov, Christopher D. Manning, *HotpotQA: A Dataset for Diverse, Explainable Multi-hop Question Answering*, EMNLP 2018. [ACL Anthology D18-1259](https://aclanthology.org/D18-1259/) · [arXiv:1809.09600](https://arxiv.org/abs/1809.09600).
 - **License:** CC BY-SA 4.0 (Creative Commons Attribution-ShareAlike 4.0 International), as documented in the dataset's project materials.
 - **Files:** `data/hotpotqa_pilot_8.json` is a legacy 8-question development fixture retained for engine-level regression tests and historical reference. It is not the current order-campaign evaluation.
 - **Conditions:** If you redistribute `data/hotpotqa_pilot_8.json` or derivatives, retain attribution to HotpotQA and comply with CC BY-SA 4.0, including the share-alike requirement for adapted material. The source parquet snapshot (`data/hotpotqa_distractor_validation.parquet`) is excluded by `.gitignore` and is not part of the distributed source.
 
-### 2.4 Other research and design references (no code copied)
+### 2.5 Other research and design references (no code copied)
 
 The following works informed the design of AttentionOrg. No source code, datasets, or model weights from these projects are included. They are listed for attribution and intellectual context; their inclusion does not imply endorsement of AttentionOrg.
 

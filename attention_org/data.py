@@ -116,6 +116,76 @@ def load_order_campaign(
     return orders, metadata
 
 
+def load_oms_campaign(
+    path: str | Path,
+) -> tuple[list[WorkOrder], dict[str, Any]]:
+    """Load the OMS v3 campaign and its hidden evaluation labels.
+
+    Adapted from Temporal's official OMS reference application. Records are
+    synthetic. Gold labels and the customer-action script stay outside the
+    WorkOrder boundary; agents see only the question and the three visible
+    paragraphs (order record, customer/fraud profile, OMS policy).
+    """
+
+    payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    raw_orders = payload.get("orders")
+    if not isinstance(raw_orders, list) or not raw_orders:
+        raise ValueError("OMS campaign must contain a non-empty orders array")
+    orders: list[WorkOrder] = []
+    labels: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(raw_orders):
+        if not isinstance(raw, dict):
+            raise ValueError(f"orders[{index}] must be an object")
+        raw_paragraphs = raw.get("paragraphs")
+        if not isinstance(raw_paragraphs, list) or len(raw_paragraphs) != 3:
+            raise ValueError(
+                f"orders[{index}].paragraphs must contain exactly 3 paragraphs"
+            )
+        paragraphs = [
+            Paragraph(title=str(p["title"]), text=str(p["text"]))
+            for p in raw_paragraphs
+        ]
+        work_id = str(raw["work_id"])
+        orders.append(
+            WorkOrder(
+                work_id=work_id,
+                question=str(raw["question"]),
+                paragraphs=paragraphs,
+                priority=int(raw["priority"]),
+                value=float(raw["value"]),
+            )
+        )
+        labels[work_id] = {
+            "customer_id": raw.get("customer_id"),
+            "expected_order_status": raw.get("expected_order_status"),
+            "expected_task_status": raw.get("expected_task_status"),
+            "expected_final_answer": raw.get("expected_final_answer"),
+            "expected_inventory": raw.get("expected_inventory"),
+            "expected_fraud": raw.get("expected_fraud"),
+            "expected_billing": raw.get("expected_billing"),
+            "expected_delivery": raw.get("expected_delivery"),
+            "customer_action": raw.get("customer_action"),
+            "expected_shipments": raw.get("expected_shipments"),
+            "expected_subtotal": raw.get("expected_subtotal"),
+            "expected_charges": raw.get("expected_charges"),
+            "reason": raw.get("reason", ""),
+        }
+    validate_work_orders(orders)
+    metadata = {
+        "scenario": payload.get("scenario", "oms_order_campaign_v3"),
+        "title": payload.get("title", ""),
+        "adapted_from": payload.get("adapted_from", {}),
+        "campaign_date": payload.get("campaign_date"),
+        "customer_action_timeout_seconds": payload.get(
+            "customer_action_timeout_seconds"
+        ),
+        "rates": payload.get("rates", {}),
+        "rules": payload.get("rules", {}),
+        "labels": labels,
+    }
+    return orders, metadata
+
+
 def load_background_campaign(
     path: str | Path,
 ) -> tuple[list[WorkOrder], dict[str, Any]]:

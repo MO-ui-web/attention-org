@@ -55,6 +55,17 @@ _MOCK_UNGROUNDED_COUNTS: dict[str, int] = {}
 _MOCK_TRUNCATED_COUNTS: dict[str, int] = {}
 _MOCK_ATTEMPT_LOCK = threading.Lock()
 
+_OMS_STEP_IDS = {
+    "intake",
+    "inventory_plan",
+    "customer_amendment",
+    "fraud_check",
+    "billing",
+    "delivery",
+    "resolution",
+    "triage",
+}
+
 _BACKGROUND_STEP_IDS = {
     "intake",
     "consent_packet",
@@ -117,6 +128,10 @@ def _mock_evidence_from_prompt(prompt: str) -> list[dict[str, str]]:
             break
     if raw_items:
         return raw_items
+    # First preserve evidence rendered from upstream handoffs (this is what
+    # order/hotpotqa writer-style steps expect). Only when no evidence lines are
+    # present do we synthesize an upstream answer reference (OMS delivery/
+    # resolution prompts carry answer-only handoffs).
     evidence_items: list[dict[str, str]] = []
     for evidence_match in _EVIDENCE_LINE_RE.finditer(prompt):
         evidence_items.append(
@@ -128,7 +143,106 @@ def _mock_evidence_from_prompt(prompt: str) -> list[dict[str, str]]:
         )
         if len(evidence_items) >= 2:
             break
-    return evidence_items
+    if evidence_items:
+        return evidence_items
+    for block in re.finditer(
+        r"\[handoff from step ([A-Za-z0-9_]+)\]\n(.*?)(?=\n\[handoff from step |\n\nOUTPUT CONTRACT|\Z)",
+        prompt,
+        re.S,
+    ):
+        dep = block.group(1)
+        answer = re.search(r"^answer:\s*(\S+)", block.group(2), re.M)
+        if answer and answer.group(1) != "(null)":
+            raw_items.append(
+                {
+                    "claim": f"mock upstream claim from {dep}",
+                    "quote": f"{dep} answer: {answer.group(1)}",
+                    "source": dep,
+                }
+            )
+        if len(raw_items) >= 2:
+            break
+    return raw_items
+
+
+def _oms_items(prompt: str) -> list[dict[str, object]]:
+    items: list[dict[str, object]] = []
+    for match in re.finditer(
+        r"^- SKU ([^|\n]+?) \| ([^|\n]+?) \| Warehouse ([A-Z]) \| (in_stock|out_of_stock) "
+        r"\| quantity (\d+) \| unit price \$(\d+)\s*$",
+        prompt,
+        re.M,
+    ):
+        items.append(
+            {
+                "sku": match.group(1).strip(),
+                "name": match.group(2).strip(),
+                "warehouse": match.group(3),
+                "availability": match.group(4),
+                "quantity": int(match.group(5)),
+                "price": int(match.group(6)),
+            }
+        )
+    return items
+
+
+def _oms_available(prompt: str) -> dict[str, object]:
+    items = _oms_items(prompt)
+    available = [item for item in items if item["availability"] == "in_stock"]
+    subtotal = sum(int(item["price"]) * int(item["quantity"]) for item in available)
+    warehouses = sorted({str(item["warehouse"]) for item in available})
+    shipments = len(warehouses)
+    charges = subtotal + (subtotal // 10) + 10 * shipments
+    return {
+        "items": items,
+        "available": available,
+        "subtotal": subtotal,
+        "shipments": shipments,
+        "charges": charges,
+        "has_unavailable": any(item["availability"] == "out_of_stock" for item in items),
+    }
+
+
+def _oms_handoff_answers(prompt: str) -> dict[str, str]:
+    answers: dict[str, str] = {}
+    for block in re.finditer(
+        r"\[handoff from step ([A-Za-z0-9_]+)\]\n(.*?)(?=\n\[handoff from step |\n\nOUTPUT CONTRACT|\Z)",
+        prompt,
+        re.S,
+    ):
+        dep = block.group(1)
+        answer = re.search(r"^answer:\s*(\S+)", block.group(2), re.M)
+        if answer and answer.group(1) != "(null)":
+            answers[dep] = answer.group(1)
+    return answers
+
+
+def _oms_profile(prompt: str) -> dict[str, object]:
+    maintenance = re.search(r"Maintenance mode:\s*(on|off)\b", prompt)
+    prior = re.search(r"Prior cumulative charges:\s*\$(\d+)", prompt)
+    limit = re.search(r"Effective per-customer spending limit:\s*\$(\d+)", prompt)
+    return {
+        "maintenance": maintenance.group(1) if maintenance else None,
+        "prior": int(prior.group(1)) if prior else None,
+        "limit": int(limit.group(1)) if limit else None,
+    }
+
+
+def _oms_expected_fraud(prompt: str) -> str | None:
+    info = _oms_available(prompt)
+    profile = _oms_profile(prompt)
+    if not info["items"] or profile["maintenance"] is None:
+        return None
+    if profile["maintenance"] == "on":
+        return "block_maintenance"
+    if (
+        profile["limit"] is not None
+        and int(profile["limit"]) > 0
+        and profile["prior"] is not None
+        and int(profile["prior"]) + int(info["charges"]) > int(profile["limit"])
+    ):
+        return "block_limit"
+    return "allow"
 
 
 def _mock_answer_for_step(step_id: str, prompt: str, work_id: str) -> str | None:
@@ -180,6 +294,57 @@ def _mock_answer_for_step(step_id: str, prompt: str, work_id: str) -> str | None
         match = re.search(r"answer:\s*(approve|reject)\b", prompt)
         if match:
             return match.group(1)
+    if step_id == "customer_amendment":
+        return None
+    if step_id == "triage":
+        info = _oms_available(prompt)
+        if info["items"]:
+            return "needs_amendment" if info["has_unavailable"] else "in_stock"
+    if step_id == "inventory_plan":
+        info = _oms_available(prompt)
+        if info["items"]:
+            if info["has_unavailable"]:
+                return "needs_amendment"
+            return "one_shipment" if info["shipments"] == 1 else "multi_shipment"
+    if step_id == "fraud_check":
+        return _oms_expected_fraud(prompt)
+    if step_id == "billing":
+        info = _oms_available(prompt)
+        if info["items"] and info["shipments"] > 0:
+            return f"invoices_{info['shipments']}"
+    if step_id == "delivery":
+        billing_answer = _oms_handoff_answers(prompt).get("billing", "")
+        billing = re.fullmatch(r"invoices_(\d+)", billing_answer)
+        if billing:
+            return f"delivered_{billing.group(1)}"
+    if step_id == "resolution":
+        # Multi-role resolution sees upstream answers; single-agent resolution
+        # sees the raw records and computes from them. Parse handoff blocks so
+        # instruction examples ("e.g. fraud_check answer: allow") are ignored.
+        handoffs = _oms_handoff_answers(prompt)
+        fraud_answer = handoffs.get("fraud_check")
+        if fraud_answer in {"block_limit", "block_maintenance"}:
+            return "failed"
+        billing_answer = handoffs.get("billing", "")
+        delivery_answer = handoffs.get("delivery", "")
+        invoices = re.fullmatch(r"invoices_(\d+)", billing_answer)
+        delivered = re.fullmatch(r"delivered_(\d+)", delivery_answer)
+        if fraud_answer == "allow" and invoices and delivered:
+            return "completed" if invoices.group(1) == delivered.group(1) else "failed"
+        if fraud_answer is None:
+            info = _oms_available(prompt)
+            profile = _oms_profile(prompt)
+            if info["items"] and profile["maintenance"] is not None:
+                if profile["maintenance"] == "on":
+                    return "failed"
+                if (
+                    profile["limit"] is not None
+                    and int(profile["limit"]) > 0
+                    and profile["prior"] is not None
+                    and int(profile["prior"]) + int(info["charges"]) > int(profile["limit"])
+                ):
+                    return "failed"
+                return "completed"
     if step_id == "consent_packet":
         return None
     if step_id == "intake":
@@ -352,6 +517,7 @@ class MockProvider:
             0.85
             if request.step_id in _ORDER_STEP_IDS
             or request.step_id in _BACKGROUND_STEP_IDS
+            or request.step_id in _OMS_STEP_IDS
             else 0.5
         )
         confidence_step = os.environ.get("MOCK_CONFIDENCE_STEP", "").strip()

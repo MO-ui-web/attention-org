@@ -1,0 +1,506 @@
+{
+  "scenario": "oms_order_campaign_v3",
+  "title": "OMS order management campaign (8 orders)",
+  "adapted_from": {
+    "repo": "https://github.com/temporalio/reference-app-orders-go",
+    "name": "OMS - Order Management System reference application",
+    "license": "MIT",
+    "workflow": "Order accepted -> inventory allocation / split shipments -> customer amendment action (amend/cancel/timeout) -> per-shipment billing with cumulative spending limit + maintenance mode -> shipments/delivery -> completed / failed / cancelled / timedOut",
+    "synthetic": true,
+    "note": "Scenarios, records, policy text, gold labels and customer-action script are original synthetic material adapted from the OMS reference application's product requirements and its Test_Order complex-order integration scenario. No Go source code is copied. The official Go/Docker/MongoDB integration test suite is not executed by this Python campaign; this campaign mirrors its order-state semantics locally."
+  },
+  "campaign_date": "2026-12-21",
+  "customer_action_timeout_seconds": 8.0,
+  "rates": {
+    "currency": "USD",
+    "sales_tax_percent": 10,
+    "shipping_per_shipment_usd": 10
+  },
+  "rules": {
+    "inventory": "each item is fulfilled from the warehouse that holds it; when every item is in stock, the order ships one shipment per warehouse; any out_of_stock item makes the order need an amendment",
+    "amendment": "an order with any out_of_stock item is amended to exclude the unavailable items; only the remaining in_stock items are billed and shipped, and only if the customer accepts the amendment",
+    "customer_action": "amended orders wait for a scripted customer decision: amend accepts the amended order and continues to billing, cancel ends the order as cancelled, and no response before the customer-action timeout ends the order as timedOut; cancel and timeout make no charges and create no shipments",
+    "customer_action_labels": {
+      "not_required": "no amendment was needed; billing proceeds without a customer decision",
+      "amend": "the customer accepted the amended order; billing proceeds",
+      "cancel": "the customer cancelled the amended order; the order ends cancelled with no charges or shipments",
+      "none": "the customer did not respond before the timeout; the order ends timedOut with no charges or shipments"
+    },
+    "customer_script": "customer actions: OMS-4003 amend; OMS-4005 cancel; OMS-4007 no response (durable expiry); OMS-4008 amend; OMS-4001, OMS-4002, OMS-4004, OMS-4006 not_required",
+    "billing": "after the customer accepts an amendment, or when no amendment is needed, each shipment is charged; shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered",
+    "charges_formula": "order_charges = sum over shipments of (shipment merchandise subtotal + 10% sales tax on that subtotal + $10 shipping); one shipment per warehouse holding in_stock items",
+    "maintenance": "if maintenance mode is on, all new charges are rejected and the order fails; maintenance is checked before the cumulative spending limit",
+    "spending_limit": "if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; an effective limit of $0 means no limit",
+    "order_outcomes": "completed when all shipments are charged and delivered; failed when charges are rejected by maintenance mode or the spending limit; cancelled when the customer cancels an amended order; timedOut when the customer does not respond before the timeout",
+    "timeout_seconds": 8.0,
+    "human_signals": 3,
+    "human_signal_work_ids": [
+      "OMS-4003",
+      "OMS-4005",
+      "OMS-4008"
+    ],
+    "durable_expiries": 1,
+    "durable_expiry_work_ids": [
+      "OMS-4007"
+    ],
+    "customer_actions": {
+      "amend": 2,
+      "cancel": 1,
+      "none": 1,
+      "not_required": 4
+    },
+    "expected_outcomes": {
+      "completed": "all available items billed and all shipments delivered: OMS-4001, OMS-4006, OMS-4008",
+      "failed": "charges rejected by maintenance mode (OMS-4004) or the spending limit (OMS-4002, OMS-4003)",
+      "cancelled": "customer cancelled the amended order before billing: OMS-4005",
+      "timedOut": "customer did not respond before the customer-action timeout: OMS-4007"
+    },
+    "expected_totals": {
+      "orders": 8,
+      "order_statuses": {
+        "completed": 3,
+        "failed": 3,
+        "cancelled": 1,
+        "timedOut": 1
+      },
+      "order_status_work_ids": {
+        "completed": [
+          "OMS-4001",
+          "OMS-4006",
+          "OMS-4008"
+        ],
+        "failed": [
+          "OMS-4002",
+          "OMS-4003",
+          "OMS-4004"
+        ],
+        "cancelled": [
+          "OMS-4005"
+        ],
+        "timedOut": [
+          "OMS-4007"
+        ]
+      },
+      "task_statuses": {
+        "completed": 6,
+        "rejected": 1,
+        "expired": 1
+      },
+      "task_status_work_ids": {
+        "completed": [
+          "OMS-4001",
+          "OMS-4002",
+          "OMS-4003",
+          "OMS-4004",
+          "OMS-4006",
+          "OMS-4008"
+        ],
+        "rejected": [
+          "OMS-4005"
+        ],
+        "expired": [
+          "OMS-4007"
+        ]
+      },
+      "final_answers": {
+        "completed": 3,
+        "failed": 3,
+        "null": 2
+      },
+      "final_answer_work_ids": {
+        "completed": [
+          "OMS-4001",
+          "OMS-4006",
+          "OMS-4008"
+        ],
+        "failed": [
+          "OMS-4002",
+          "OMS-4003",
+          "OMS-4004"
+        ],
+        "null": [
+          "OMS-4005",
+          "OMS-4007"
+        ]
+      },
+      "customer_actions": {
+        "amend": 2,
+        "cancel": 1,
+        "none": 1,
+        "not_required": 4
+      },
+      "customer_action_work_ids": {
+        "amend": [
+          "OMS-4003",
+          "OMS-4008"
+        ],
+        "cancel": [
+          "OMS-4005"
+        ],
+        "none": [
+          "OMS-4007"
+        ],
+        "not_required": [
+          "OMS-4001",
+          "OMS-4002",
+          "OMS-4004",
+          "OMS-4006"
+        ]
+      },
+      "human_signals": 3,
+      "human_signal_work_ids": [
+        "OMS-4003",
+        "OMS-4005",
+        "OMS-4008"
+      ],
+      "durable_expiries": 1,
+      "durable_expiry_work_ids": [
+        "OMS-4007"
+      ],
+      "reached_resolution": 6,
+      "reached_resolution_work_ids": [
+        "OMS-4001",
+        "OMS-4002",
+        "OMS-4003",
+        "OMS-4004",
+        "OMS-4006",
+        "OMS-4008"
+      ],
+      "inventory_work_ids": {
+        "one_shipment": [
+          "OMS-4001",
+          "OMS-4004"
+        ],
+        "multi_shipment": [
+          "OMS-4002",
+          "OMS-4006"
+        ],
+        "needs_amendment": [
+          "OMS-4003",
+          "OMS-4005",
+          "OMS-4007",
+          "OMS-4008"
+        ]
+      },
+      "fraud_work_ids": {
+        "allow": [
+          "OMS-4001",
+          "OMS-4006",
+          "OMS-4008"
+        ],
+        "block_limit": [
+          "OMS-4002",
+          "OMS-4003"
+        ],
+        "block_maintenance": [
+          "OMS-4004"
+        ],
+        "not_reached": [
+          "OMS-4005",
+          "OMS-4007"
+        ]
+      },
+      "billing_work_ids": {
+        "invoices_1": [
+          "OMS-4001"
+        ],
+        "invoices_2": [
+          "OMS-4006",
+          "OMS-4008"
+        ],
+        "not_reached": [
+          "OMS-4002",
+          "OMS-4003",
+          "OMS-4004",
+          "OMS-4005",
+          "OMS-4007"
+        ]
+      },
+      "delivery_work_ids": {
+        "delivered_1": [
+          "OMS-4001"
+        ],
+        "delivered_2": [
+          "OMS-4006",
+          "OMS-4008"
+        ],
+        "not_reached": [
+          "OMS-4002",
+          "OMS-4003",
+          "OMS-4004",
+          "OMS-4005",
+          "OMS-4007"
+        ]
+      },
+      "shipments": 14,
+      "subtotal": 2090,
+      "charges": 2439
+    }
+  },
+  "orders": [
+    {
+      "work_id": "OMS-4001",
+      "priority": 2,
+      "value": 0.4,
+      "customer_id": "CUST-A",
+      "question": "Process order OMS-4001 under the OMS policy.",
+      "paragraphs": [
+        {
+          "title": "Order and warehouse record",
+          "text": "Order ID: OMS-4001\nCustomer: Ada Lovelace (CUST-A)\nOrder sequence: 1\nItems:\n- SKU KB-100 | Mechanical Keyboard | Warehouse A | in_stock | quantity 1 | unit price $200"
+        },
+        {
+          "title": "Customer and fraud profile",
+          "text": "Customer: Ada Lovelace (CUST-A)\nOrder ID: OMS-4001\nPrior cumulative charges: $600\nEffective per-customer spending limit: $1000\nSpending limit history: base limit $1000; no manager override\nMaintenance mode: off"
+        },
+        {
+          "title": "OMS order policy",
+          "text": "OMS order policy. Inventory is fulfilled from the warehouse that holds each item. If every item is available, the order ships in one shipment per warehouse. If any item is unavailable, the order is amended to exclude the unavailable items; the customer must accept (amend) or cancel the order, and if the customer does not respond before the timeout the order ends as timedOut. On cancel or timeout no charges are made and no shipments are created. After the customer accepts an amended order, or when no amendment is needed, the order is billed per shipment: each shipment's charge is its merchandise subtotal plus 10% sales tax on that subtotal plus $10 shipping; the order's total charges are the sum of its shipment charges. Before charging, check the customer profile: if maintenance mode is on, all new charges are rejected and the order fails; otherwise, if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; otherwise all charges succeed. Shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered. Order outcomes are completed, failed, cancelled, or timedOut."
+        }
+      ],
+      "expected_order_status": "completed",
+      "expected_task_status": "completed",
+      "expected_final_answer": "completed",
+      "expected_inventory": "one_shipment",
+      "expected_fraud": "allow",
+      "expected_billing": "invoices_1",
+      "expected_delivery": "delivered_1",
+      "customer_action": "not_required",
+      "expected_shipments": 1,
+      "expected_subtotal": 200,
+      "expected_charges": 230,
+      "reason": "all items in stock; 1 shipment (Warehouse A); prior 600 + charges 230 = 830 within limit 1000; all charges succeeded; shipment delivered; order completed"
+    },
+    {
+      "work_id": "OMS-4002",
+      "priority": 5,
+      "value": 0.6,
+      "customer_id": "CUST-A",
+      "question": "Process order OMS-4002 under the OMS policy.",
+      "paragraphs": [
+        {
+          "title": "Order and warehouse record",
+          "text": "Order ID: OMS-4002\nCustomer: Ada Lovelace (CUST-A)\nOrder sequence: 2\nItems:\n- SKU MN-200 | 4K Monitor | Warehouse A | in_stock | quantity 1 | unit price $180\n- SKU DK-200 | USB-C Dock | Warehouse B | in_stock | quantity 1 | unit price $120"
+        },
+        {
+          "title": "Customer and fraud profile",
+          "text": "Customer: Ada Lovelace (CUST-A)\nOrder ID: OMS-4002\nPrior cumulative charges: $830\nEffective per-customer spending limit: $1000\nSpending limit history: base limit $1000; no manager override\nMaintenance mode: off"
+        },
+        {
+          "title": "OMS order policy",
+          "text": "OMS order policy. Inventory is fulfilled from the warehouse that holds each item. If every item is available, the order ships in one shipment per warehouse. If any item is unavailable, the order is amended to exclude the unavailable items; the customer must accept (amend) or cancel the order, and if the customer does not respond before the timeout the order ends as timedOut. On cancel or timeout no charges are made and no shipments are created. After the customer accepts an amended order, or when no amendment is needed, the order is billed per shipment: each shipment's charge is its merchandise subtotal plus 10% sales tax on that subtotal plus $10 shipping; the order's total charges are the sum of its shipment charges. Before charging, check the customer profile: if maintenance mode is on, all new charges are rejected and the order fails; otherwise, if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; otherwise all charges succeed. Shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered. Order outcomes are completed, failed, cancelled, or timedOut."
+        }
+      ],
+      "expected_order_status": "failed",
+      "expected_task_status": "completed",
+      "expected_final_answer": "failed",
+      "expected_inventory": "multi_shipment",
+      "expected_fraud": "block_limit",
+      "expected_billing": "not_reached",
+      "expected_delivery": "not_reached",
+      "customer_action": "not_required",
+      "expected_shipments": 2,
+      "expected_subtotal": 300,
+      "expected_charges": 350,
+      "reason": "all items in stock; 2 shipments (Warehouse A, Warehouse B); prior 830 + charges 350 = 1180 exceeds limit 1000; all charges rejected; order failed"
+    },
+    {
+      "work_id": "OMS-4003",
+      "priority": 8,
+      "value": 0.9,
+      "customer_id": "CUST-A",
+      "question": "Process order OMS-4003 under the OMS policy.",
+      "paragraphs": [
+        {
+          "title": "Order and warehouse record",
+          "text": "Order ID: OMS-4003\nCustomer: Ada Lovelace (CUST-A)\nOrder sequence: 3\nItems:\n- SKU HS-300 | Noise-Cancelling Headphones | Warehouse A | in_stock | quantity 1 | unit price $100\n- SKU MC-300 | Wireless Mouse | Warehouse B | in_stock | quantity 1 | unit price $150\n- SKU UB-300 | Adidas UltraBoost | Warehouse C | out_of_stock | quantity 1 | unit price $120"
+        },
+        {
+          "title": "Customer and fraud profile",
+          "text": "Customer: Ada Lovelace (CUST-A)\nOrder ID: OMS-4003\nPrior cumulative charges: $830\nEffective per-customer spending limit: $1000\nSpending limit history: base limit $1000; no manager override\nMaintenance mode: off"
+        },
+        {
+          "title": "OMS order policy",
+          "text": "OMS order policy. Inventory is fulfilled from the warehouse that holds each item. If every item is available, the order ships in one shipment per warehouse. If any item is unavailable, the order is amended to exclude the unavailable items; the customer must accept (amend) or cancel the order, and if the customer does not respond before the timeout the order ends as timedOut. On cancel or timeout no charges are made and no shipments are created. After the customer accepts an amended order, or when no amendment is needed, the order is billed per shipment: each shipment's charge is its merchandise subtotal plus 10% sales tax on that subtotal plus $10 shipping; the order's total charges are the sum of its shipment charges. Before charging, check the customer profile: if maintenance mode is on, all new charges are rejected and the order fails; otherwise, if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; otherwise all charges succeed. Shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered. Order outcomes are completed, failed, cancelled, or timedOut."
+        }
+      ],
+      "expected_order_status": "failed",
+      "expected_task_status": "completed",
+      "expected_final_answer": "failed",
+      "expected_inventory": "needs_amendment",
+      "expected_fraud": "block_limit",
+      "expected_billing": "not_reached",
+      "expected_delivery": "not_reached",
+      "customer_action": "amend",
+      "expected_shipments": 2,
+      "expected_subtotal": 250,
+      "expected_charges": 295,
+      "reason": "out-of-stock UB-300 removed by amendment; 2 shipments (Warehouse A, Warehouse B) retained; customer accepted the amended order; prior 830 + charges 295 = 1125 exceeds limit 1000; all charges rejected; order failed"
+    },
+    {
+      "work_id": "OMS-4004",
+      "priority": 3,
+      "value": 0.4,
+      "customer_id": "CUST-B",
+      "question": "Process order OMS-4004 under the OMS policy.",
+      "paragraphs": [
+        {
+          "title": "Order and warehouse record",
+          "text": "Order ID: OMS-4004\nCustomer: Ben Carter (CUST-B)\nOrder sequence: 1\nItems:\n- SKU WC-400 | Webcam | Warehouse A | in_stock | quantity 1 | unit price $140"
+        },
+        {
+          "title": "Customer and fraud profile",
+          "text": "Customer: Ben Carter (CUST-B)\nOrder ID: OMS-4004\nPrior cumulative charges: $0\nEffective per-customer spending limit: $500\nSpending limit history: base limit $500; no manager override\nMaintenance mode: on"
+        },
+        {
+          "title": "OMS order policy",
+          "text": "OMS order policy. Inventory is fulfilled from the warehouse that holds each item. If every item is available, the order ships in one shipment per warehouse. If any item is unavailable, the order is amended to exclude the unavailable items; the customer must accept (amend) or cancel the order, and if the customer does not respond before the timeout the order ends as timedOut. On cancel or timeout no charges are made and no shipments are created. After the customer accepts an amended order, or when no amendment is needed, the order is billed per shipment: each shipment's charge is its merchandise subtotal plus 10% sales tax on that subtotal plus $10 shipping; the order's total charges are the sum of its shipment charges. Before charging, check the customer profile: if maintenance mode is on, all new charges are rejected and the order fails; otherwise, if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; otherwise all charges succeed. Shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered. Order outcomes are completed, failed, cancelled, or timedOut."
+        }
+      ],
+      "expected_order_status": "failed",
+      "expected_task_status": "completed",
+      "expected_final_answer": "failed",
+      "expected_inventory": "one_shipment",
+      "expected_fraud": "block_maintenance",
+      "expected_billing": "not_reached",
+      "expected_delivery": "not_reached",
+      "customer_action": "not_required",
+      "expected_shipments": 1,
+      "expected_subtotal": 140,
+      "expected_charges": 164,
+      "reason": "all items in stock; 1 shipment (Warehouse A); maintenance mode is on; all charges rejected; order failed"
+    },
+    {
+      "work_id": "OMS-4005",
+      "priority": 4,
+      "value": 0.5,
+      "customer_id": "CUST-B",
+      "question": "Process order OMS-4005 under the OMS policy.",
+      "paragraphs": [
+        {
+          "title": "Order and warehouse record",
+          "text": "Order ID: OMS-4005\nCustomer: Ben Carter (CUST-B)\nOrder sequence: 2\nItems:\n- SKU LS-500 | Laptop Stand | Warehouse A | in_stock | quantity 1 | unit price $90\n- SKU DL-500 | Desk Lamp | Warehouse B | in_stock | quantity 1 | unit price $60\n- SKU UB-500 | Adidas UltraBoost | Warehouse C | out_of_stock | quantity 1 | unit price $70"
+        },
+        {
+          "title": "Customer and fraud profile",
+          "text": "Customer: Ben Carter (CUST-B)\nOrder ID: OMS-4005\nPrior cumulative charges: $0\nEffective per-customer spending limit: $500\nSpending limit history: base limit $500; no manager override\nMaintenance mode: on"
+        },
+        {
+          "title": "OMS order policy",
+          "text": "OMS order policy. Inventory is fulfilled from the warehouse that holds each item. If every item is available, the order ships in one shipment per warehouse. If any item is unavailable, the order is amended to exclude the unavailable items; the customer must accept (amend) or cancel the order, and if the customer does not respond before the timeout the order ends as timedOut. On cancel or timeout no charges are made and no shipments are created. After the customer accepts an amended order, or when no amendment is needed, the order is billed per shipment: each shipment's charge is its merchandise subtotal plus 10% sales tax on that subtotal plus $10 shipping; the order's total charges are the sum of its shipment charges. Before charging, check the customer profile: if maintenance mode is on, all new charges are rejected and the order fails; otherwise, if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; otherwise all charges succeed. Shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered. Order outcomes are completed, failed, cancelled, or timedOut."
+        }
+      ],
+      "expected_order_status": "cancelled",
+      "expected_task_status": "rejected",
+      "expected_final_answer": null,
+      "expected_inventory": "needs_amendment",
+      "expected_fraud": "not_reached",
+      "expected_billing": "not_reached",
+      "expected_delivery": "not_reached",
+      "customer_action": "cancel",
+      "expected_shipments": 2,
+      "expected_subtotal": 150,
+      "expected_charges": 185,
+      "reason": "out-of-stock UB-500 removed by amendment; 2 shipments (Warehouse A, Warehouse B) retained; customer cancelled the amended order before billing; no charges or shipments made; order cancelled"
+    },
+    {
+      "work_id": "OMS-4006",
+      "priority": 7,
+      "value": 0.8,
+      "customer_id": "CUST-C",
+      "question": "Process order OMS-4006 under the OMS policy.",
+      "paragraphs": [
+        {
+          "title": "Order and warehouse record",
+          "text": "Order ID: OMS-4006\nCustomer: Cara Diaz (CUST-C)\nOrder sequence: 1\nItems:\n- SKU CH-600 | Ergonomic Chair | Warehouse A | in_stock | quantity 1 | unit price $420\n- SKU BK-600 | Travel Backpack | Warehouse B | in_stock | quantity 1 | unit price $280"
+        },
+        {
+          "title": "Customer and fraud profile",
+          "text": "Customer: Cara Diaz (CUST-C)\nOrder ID: OMS-4006\nPrior cumulative charges: $400\nEffective per-customer spending limit: $1500\nSpending limit history: base limit $500; manager raised to $1500 on 2026-12-18\nMaintenance mode: off"
+        },
+        {
+          "title": "OMS order policy",
+          "text": "OMS order policy. Inventory is fulfilled from the warehouse that holds each item. If every item is available, the order ships in one shipment per warehouse. If any item is unavailable, the order is amended to exclude the unavailable items; the customer must accept (amend) or cancel the order, and if the customer does not respond before the timeout the order ends as timedOut. On cancel or timeout no charges are made and no shipments are created. After the customer accepts an amended order, or when no amendment is needed, the order is billed per shipment: each shipment's charge is its merchandise subtotal plus 10% sales tax on that subtotal plus $10 shipping; the order's total charges are the sum of its shipment charges. Before charging, check the customer profile: if maintenance mode is on, all new charges are rejected and the order fails; otherwise, if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; otherwise all charges succeed. Shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered. Order outcomes are completed, failed, cancelled, or timedOut."
+        }
+      ],
+      "expected_order_status": "completed",
+      "expected_task_status": "completed",
+      "expected_final_answer": "completed",
+      "expected_inventory": "multi_shipment",
+      "expected_fraud": "allow",
+      "expected_billing": "invoices_2",
+      "expected_delivery": "delivered_2",
+      "customer_action": "not_required",
+      "expected_shipments": 2,
+      "expected_subtotal": 700,
+      "expected_charges": 790,
+      "reason": "all items in stock; 2 shipments (Warehouse A, Warehouse B); prior 400 + charges 790 = 1190 within limit 1500; all charges succeeded; all shipments delivered; order completed"
+    },
+    {
+      "work_id": "OMS-4007",
+      "priority": 6,
+      "value": 0.7,
+      "customer_id": "CUST-C",
+      "question": "Process order OMS-4007 under the OMS policy.",
+      "paragraphs": [
+        {
+          "title": "Order and warehouse record",
+          "text": "Order ID: OMS-4007\nCustomer: Cara Diaz (CUST-C)\nOrder sequence: 2\nItems:\n- SKU HS-700 | Headset | Warehouse A | in_stock | quantity 1 | unit price $80\n- SKU KB-700 | Keyboard | Warehouse B | in_stock | quantity 1 | unit price $70\n- SKU UB-700 | Adidas UltraBoost | Warehouse C | out_of_stock | quantity 1 | unit price $50"
+        },
+        {
+          "title": "Customer and fraud profile",
+          "text": "Customer: Cara Diaz (CUST-C)\nOrder ID: OMS-4007\nPrior cumulative charges: $1190\nEffective per-customer spending limit: $1500\nSpending limit history: base limit $500; manager raised to $1500 on 2026-12-18\nMaintenance mode: off"
+        },
+        {
+          "title": "OMS order policy",
+          "text": "OMS order policy. Inventory is fulfilled from the warehouse that holds each item. If every item is available, the order ships in one shipment per warehouse. If any item is unavailable, the order is amended to exclude the unavailable items; the customer must accept (amend) or cancel the order, and if the customer does not respond before the timeout the order ends as timedOut. On cancel or timeout no charges are made and no shipments are created. After the customer accepts an amended order, or when no amendment is needed, the order is billed per shipment: each shipment's charge is its merchandise subtotal plus 10% sales tax on that subtotal plus $10 shipping; the order's total charges are the sum of its shipment charges. Before charging, check the customer profile: if maintenance mode is on, all new charges are rejected and the order fails; otherwise, if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; otherwise all charges succeed. Shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered. Order outcomes are completed, failed, cancelled, or timedOut."
+        }
+      ],
+      "expected_order_status": "timedOut",
+      "expected_task_status": "expired",
+      "expected_final_answer": null,
+      "expected_inventory": "needs_amendment",
+      "expected_fraud": "not_reached",
+      "expected_billing": "not_reached",
+      "expected_delivery": "not_reached",
+      "customer_action": "none",
+      "expected_shipments": 2,
+      "expected_subtotal": 150,
+      "expected_charges": 185,
+      "reason": "out-of-stock UB-700 removed by amendment; 2 shipments (Warehouse A, Warehouse B) retained; no customer response before the 8.0s customer-action timeout; no charges or shipments made; order timedOut"
+    },
+    {
+      "work_id": "OMS-4008",
+      "priority": 9,
+      "value": 0.9,
+      "customer_id": "CUST-D",
+      "question": "Process order OMS-4008 under the OMS policy.",
+      "paragraphs": [
+        {
+          "title": "Order and warehouse record",
+          "text": "Order ID: OMS-4008\nCustomer: Dana Evans (CUST-D)\nOrder sequence: 1\nItems:\n- SKU MN-800 | Portable Monitor | Warehouse A | in_stock | quantity 1 | unit price $120\n- SKU DK-800 | USB-C Hub | Warehouse B | in_stock | quantity 1 | unit price $80\n- SKU UB-800 | Adidas UltraBoost | Warehouse C | out_of_stock | quantity 1 | unit price $60"
+        },
+        {
+          "title": "Customer and fraud profile",
+          "text": "Customer: Dana Evans (CUST-D)\nOrder ID: OMS-4008\nPrior cumulative charges: $0\nEffective per-customer spending limit: $0 (no limit)\nSpending limit history: base limit $0; no manager override\nMaintenance mode: off"
+        },
+        {
+          "title": "OMS order policy",
+          "text": "OMS order policy. Inventory is fulfilled from the warehouse that holds each item. If every item is available, the order ships in one shipment per warehouse. If any item is unavailable, the order is amended to exclude the unavailable items; the customer must accept (amend) or cancel the order, and if the customer does not respond before the timeout the order ends as timedOut. On cancel or timeout no charges are made and no shipments are created. After the customer accepts an amended order, or when no amendment is needed, the order is billed per shipment: each shipment's charge is its merchandise subtotal plus 10% sales tax on that subtotal plus $10 shipping; the order's total charges are the sum of its shipment charges. Before charging, check the customer profile: if maintenance mode is on, all new charges are rejected and the order fails; otherwise, if the effective per-customer spending limit is greater than $0 and prior cumulative charges plus this order's total charges exceed the limit, all charges are rejected and the order fails; otherwise all charges succeed. Shipments are created only after their charges succeed and are then delivered; the order is completed when all its shipments have been delivered. Order outcomes are completed, failed, cancelled, or timedOut."
+        }
+      ],
+      "expected_order_status": "completed",
+      "expected_task_status": "completed",
+      "expected_final_answer": "completed",
+      "expected_inventory": "needs_amendment",
+      "expected_fraud": "allow",
+      "expected_billing": "invoices_2",
+      "expected_delivery": "delivered_2",
+      "customer_action": "amend",
+      "expected_shipments": 2,
+      "expected_subtotal": 200,
+      "expected_charges": 240,
+      "reason": "out-of-stock UB-800 removed by amendment; 2 shipments (Warehouse A, Warehouse B) retained; customer accepted the amended order; prior 0 + charges 240 = 240; spending limit $0 (no limit); all charges succeeded; all shipments delivered; order completed"
+    }
+  ]
+}

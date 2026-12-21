@@ -251,6 +251,13 @@ class BackgroundRuleTests(unittest.TestCase):
             "background_motor",
             "background_employment",
             "background_adjudication",
+            "oms_inventory",
+            "oms_fraud",
+            "oms_billing",
+            "oms_delivery",
+            "oms_resolution",
+            "oms_triage",
+            "oms_single_resolution",
         }
         self.assertEqual(SUPPORTED_POSTCONDITIONS, frozenset(expected))
         self.assertEqual(SUPPORTED_POSTCONDITIONS, frozenset(POSTCONDITIONS))
