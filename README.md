@@ -229,7 +229,7 @@ All controller state is Workflow state, so Temporal replay reconstructs the same
 | Quality | OMS: treatment 0 validation failures, 26/26 decision checks, 8/8 customer gates, 117 grounded evidence items; Background Check: 0 validation failures, 125 grounded evidence items; activation + quality gate **VALID** in both campaigns |
 | Automated tests | **179 passing** — controller, plan, conditional activation, mid-workflow gates, validation, quality gates, OMS rules, Background Check rules, order rules, Workflow E2E, evaluation gates, single-agent baselines, v3 design guardrails |
 | OMS official tests | Go `go1.27.5` installed locally; upstream unit tests `app/order`, `app/shipment`, `app/billing`, `app/fraud`, `app/temporalutil` pass; campaign mirrors the official `Test_Order` state semantics |
-| Hygiene | release scan 79 files / 0 findings; policy preflight clean; OMS/Background Check/order scenario provenance clean |
+| Hygiene | release scan 80 files / 0 findings; policy preflight clean; OMS/Background Check/order scenario provenance clean |
 
 ## Quickstart
 
